@@ -34,6 +34,8 @@ export const RESUME_CLAIM_WINDOW_MS = 60_000;
 interface ResumeClaim {
   at: number;
   dispatched: boolean;
+  /** Bound only after the exact marked bootstrap user message is durably acknowledged. */
+  destination?: string;
 }
 
 const claims = new Map<string, ResumeClaim>();
@@ -41,7 +43,8 @@ const claims = new Map<string, ResumeClaim>();
 /** Records that a replacement chat is expected to appear imminently. */
 function noteExpectedResume(token: string): void {
   const current = claims.get(token);
-  claims.set(token, { at: Date.now(), dispatched: current?.dispatched === true });
+  claims.set(token, { at: Date.now(), dispatched: current?.dispatched === true,
+    ...(current?.destination ? { destination: current.destination } : {}) });
 }
 
 /**
@@ -71,7 +74,20 @@ export function noteResumeClaim(token: string): void {
  * make an unrelated new conversation wait forever.
  */
 export function noteResumeDispatch(token: string): void {
-  claims.set(token, { at: Date.now(), dispatched: true });
+  const existing = claims.get(token);
+  claims.set(token, { at: Date.now(), dispatched: true,
+    ...(existing?.destination ? { destination: existing.destination } : {}) });
+}
+
+/** Once the marked bootstrap proves its chat id, only that id may outwait the
+ * global opening grace period. Never infer destination from whichever tab was seen. */
+export function noteResumeDestination(token: string, conversationId: string): void {
+  const claim = claims.get(token);
+  if (claim?.dispatched && conversationId) claims.set(token, { ...claim, destination: conversationId });
+}
+
+export function resumeDestinationPending(conversationId: string): boolean {
+  return [...claims.values()].some(claim => claim.dispatched && claim.destination === conversationId);
 }
 
 /** Records that the move landed, or was given up on, so nothing waits on it any longer. */

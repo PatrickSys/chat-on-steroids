@@ -68,7 +68,7 @@ import { clearGoalObjective, clearGoalSwitch, goalObjectiveFor, goalSwitchFor, m
 import { writeDurableNow, writeDurableSoon } from '../durable.js';
 import { handoffContinuationId, handoffMatchesContinuation, prepareHandoff, resumeBootstrapMatches } from './handoff.js';
 import { ensureHandoffRecorded, recordHandoff, recordNote, rebindConversation } from './recorder.js';
-import { endResumeClaim, noteResumeClaim, noteResumeDispatch, resetResumeGate } from './resume-gate.js';
+import { endResumeClaim, noteResumeClaim, noteResumeDestination, noteResumeDispatch, resetResumeGate } from './resume-gate.js';
 import {
   ensureCommittedResumeHandoff,
   findSessionByConversation,
@@ -1086,6 +1086,7 @@ export async function bindContinuationDestinationMessageNow(
       ...current,
       destinationSend: { state: 'sent', conversationId, messageId }
     }));
+    noteResumeDestination(entry.token, conversationId);
     return true;
   });
 }
@@ -1304,6 +1305,10 @@ export async function claimContinuationNow(token: string, claimant: string): Pro
     if (entry.state === 'claimed') {
       if (entry.destinationSend.state === 'dispatched-unresolved' || entry.destinationSend.state === 'sent') {
         noteResumeDispatch(entry.token);
+        if (entry.destinationSend.state === 'sent' && entry.destinationSend.conversationId) {
+          // Reclaim the destination proven by the marked user-message receipt.
+          noteResumeDestination(entry.token, entry.destinationSend.conversationId);
+        }
       } else {
         noteResumeClaim(entry.token);
       }
@@ -1870,6 +1875,11 @@ export async function restoreContinuations(snapshot: ContinuationSnapshot | null
     if (entry.state === 'claimed') {
       if (entry.destinationSend.state === 'dispatched-unresolved' || entry.destinationSend.state === 'sent') {
         noteResumeDispatch(entry.token);
+        if (entry.destinationSend.state === 'sent' && entry.destinationSend.conversationId) {
+          // Rehydrate B solely from the exact destination and marked message id
+          // in this continuation's already-validated WAL, never from tab order.
+          noteResumeDestination(entry.token, entry.destinationSend.conversationId);
+        }
       } else {
         noteResumeClaim(entry.token);
       }

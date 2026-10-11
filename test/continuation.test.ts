@@ -1440,6 +1440,89 @@ describe('the window in which a replacement chat is expected', () => {
     expect((await store.findSessionByConversation(destination))?.id).toBe(sessionId);
   });
 
+  it('does not mint a shadow destination session after a dispatched resume waits beyond 60 seconds', async () => {
+    // Real case: destination chat B was already doing tool work while the source's
+    // continuation commit was delayed; the recorder gave B an independent session.
+    // A global 60-second admission timeout must not transfer B to an unrelated owner.
+    const { sessionId, token } = await readyContinuation();
+    const destination = '92929292-1111-4222-8333-555555555555';
+    await claimContinuationNow(token, 'slow-claimed-resume');
+    expect((await beginContinuationDestinationSendNow(token))?.allowed).toBe(true);
+    expect(await dispatchContinuationDestinationSendNow(token)).toBe(true);
+
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const create = vi.spyOn(store, 'createSession');
+    const gate = vi.spyOn(await import('../src/main/session/resume-gate.js'), 'resumeOpeningChat');
+    const observation = sessionForConversation(destination);
+    await vi.waitFor(() => expect(gate).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(RESUME_CLAIM_WINDOW_MS + 2_000);
+
+    // RED in v2.1.33: settleResumeCommit() expires and createSession(B) wins.
+    expect(create).not.toHaveBeenCalled();
+    expect(await commitContinuation(token, destination)).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await observation).toBe(sessionId);
+    expect((await store.findSessionByConversation(destination))?.id).toBe(sessionId);
+  });
+
+  it('keeps a proven sent destination beyond 60 seconds without stealing an unrelated new chat', async () => {
+    const { sessionId, token } = await readyContinuation();
+    const destination = '92929292-1111-4222-8333-777777777777';
+    const unrelated = '92929292-1111-4222-8333-888888888888';
+    await claimContinuationNow(token, 'proven-sent-resume');
+    expect((await beginContinuationDestinationSendNow(token))?.allowed).toBe(true);
+    expect(await dispatchContinuationDestinationSendNow(token)).toBe(true);
+    expect(await bindContinuationDestinationMessageNow(token, destination, 'marked-bootstrap-user-message')).toBe(true);
+
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const create = vi.spyOn(store, 'createSession');
+    const gate = vi.spyOn(await import('../src/main/session/resume-gate.js'), 'resumeOpeningChat');
+    const original = sessionForConversation(destination);
+    const foreign = sessionForConversation(unrelated);
+    await vi.waitFor(() => expect(gate.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await vi.advanceTimersByTimeAsync(RESUME_CLAIM_WINDOW_MS + 2_000);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ conversationId: unrelated, origin: null });
+    const foreignSession = await foreign;
+    expect(foreignSession).not.toBe(sessionId);
+
+    expect(await commitContinuation(token, destination)).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await original).toBe(sessionId);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect((await store.findSessionByConversation(destination))?.id).toBe(sessionId);
+    expect((await store.findSessionByConversation(unrelated))?.id).toBe(foreignSession);
+  });
+  it('restores only a durably marked sent destination after restart without claiming unrelated chats', async () => {
+    const { sessionId, token } = await readyContinuation();
+    const destination = '92929292-1111-4222-8333-999999999999';
+    const unrelated = '92929292-1111-4222-8333-aaaaaaaaaaaa';
+    await claimContinuationNow(token, 'restart-sent-resume');
+    expect((await beginContinuationDestinationSendNow(token))?.allowed).toBe(true);
+    expect(await dispatchContinuationDestinationSendNow(token)).toBe(true);
+    expect(await bindContinuationDestinationMessageNow(token, destination, 'marked-bootstrap-restart')).toBe(true);
+    const durable = snapshotContinuations();
+    resetContinuationsForTests();
+    await restoreContinuations(durable);
+    const gate = await import('../src/main/session/resume-gate.js');
+    expect(gate.resumeDestinationPending(destination)).toBe(true);
+    expect(gate.resumeDestinationPending(unrelated)).toBe(false);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const create = vi.spyOn(store, 'createSession');
+    const inspected = vi.spyOn(gate, 'resumeOpeningChat');
+    const observed = sessionForConversation(destination);
+    const foreign = sessionForConversation(unrelated);
+    await vi.waitFor(() => expect(inspected.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await vi.advanceTimersByTimeAsync(RESUME_CLAIM_WINDOW_MS + 2_000);
+    const unrelatedSession = await foreign;
+    expect(unrelatedSession).not.toBe(sessionId);
+    expect(create.mock.calls.some(([options]) => options.conversationId === destination)).toBe(false);
+    expect(await commitContinuation(token, destination)).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await observed).toBe(sessionId);
+    expect((await store.findSessionByConversation(unrelated))?.id).toBe(unrelatedSession);
+  });
+
   it('re-arms the destination ownership gate when Send is dispatched after a long post-claim wait', async () => {
     const { sessionId, token } = await readyContinuation();
     const destination = '93939393-2222-4333-8444-555555555555';

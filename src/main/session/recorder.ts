@@ -76,7 +76,7 @@ import {
   requestCorrelation,
   resetCorrelationRegistryForTests,
 } from './correlation.js';
-import { RESUME_CLAIM_WINDOW_MS, resumeOpeningChat } from './resume-gate.js';
+import { RESUME_CLAIM_WINDOW_MS, resumeDestinationPending, resumeOpeningChat } from './resume-gate.js';
 import { summarizeToolCall } from './summarize.js';
 
 interface LiveConversation {
@@ -267,14 +267,20 @@ export async function restoreRecordedConversation(conversationId: string, pageOb
  * legitimately awaits its commit. Cap each wait at one claim window so overlapping claims
  * cannot indefinitely prevent an unrelated new chat from being recorded.
  */
-async function settleResumeCommit(): Promise<void> {
+async function settleResumeCommit(conversationId: string): Promise<boolean> {
   const deadline = Date.now() + RESUME_CLAIM_WINDOW_MS;
-  while (resumeOpeningChat() && Date.now() < deadline) {
+  // A proven destination may need more than the global 60s grace to commit. Its
+  // recorder must not mint a shadow while the already-sent bootstrap is unresolved.
+  // Other chats still use the original bound; never force-rebind an unknown owner.
+  const boundDeadline = deadline + 2 * RESUME_CLAIM_WINDOW_MS;
+  while (resumeOpeningChat() && (Date.now() < deadline ||
+    (resumeDestinationPending(conversationId) && Date.now() < boundDeadline))) {
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 50);
       timer.unref?.();
     });
   }
+  return !resumeDestinationPending(conversationId);
 }
 
 async function initializeSessionForConversation(
@@ -300,13 +306,20 @@ async function initializeSessionForConversation(
     // rebind. Wait within the claim's existing bound, then resolve this conversation to the
     // session that was moved onto it so the batch is recorded in the right place. See
     // resume-gate.ts for what this cost the session it was written for.
-    await settleResumeCommit();
+    const settled = await settleResumeCommit(conversationId);
     const moved = conversations.get(conversationId);
     if (moved) {
       lastActiveSessionId = moved.sessionId;
       return moved.sessionId;
     }
     known = await findSessionByConversation(conversationId);
+    if (!known && !settled) {
+      // Identity is still durably claimed by the transfer. Fail closed rather than
+      // creating a competing local owner after the bounded wait. A later observation
+      // can be filed once the actual continuation commits or is explicitly aborted.
+      logWarn(`conversation ${conversationId} is still awaiting its proven Compact & Resume owner; no shadow session created`);
+      return null;
+    }
   }
   if (!known && (await conversationWasSuperseded(conversationId))) {
     // Compact & Resume moved this chat's session onto its replacement. Whatever the old page

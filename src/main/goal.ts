@@ -84,8 +84,10 @@ import {
   GOAL_OBJECTIVE_OPENING_TURN,
   GOAL_OBJECTIVE_TRAILER,
   GOAL_SYSTEM_TRAILER,
+  isPathOnlyGoalObjective,
   goalObjectiveMessage
 } from '../shared/goal.js';
+export { isPathOnlyGoalObjective } from '../shared/goal.js';
 import type { GoalMode, GoalProviderKind, GoalReasoning } from '../shared/types.js';
 import { parseGoalModelReasoning, type GoalModel } from '../shared/goal-reasoning.js';
 export type { GoalModel } from '../shared/goal-reasoning.js';
@@ -888,6 +890,12 @@ export function goalObjectiveFor(conversationId: string): string {
   return goalObjectives.get(conversationId) ?? '';
 }
 
+function checkedGoalObjective(text: string): string {
+  const objective = text.trim();
+  if (isPathOnlyGoalObjective(objective)) throw new Error('goal_objective_path_only');
+  return objective;
+}
+
 /**
  * Sets or clears one chat's goal. Empty text clears it.
  *
@@ -895,8 +903,8 @@ export function goalObjectiveFor(conversationId: string): string {
  * than the one it sent — the two differ whenever the text had whitespace around it.
  */
 export function setGoalObjective(conversationId: string, text: string): string {
+  const goal = checkedGoalObjective(text);
   invalidateGoalControlWrites(pendingGoalObjectives, [conversationId]);
-  const goal = text.trim();
   goalObjectives.delete(conversationId);
   if (goal) goalObjectives.set(conversationId, goal);
   persistGoalObjectives();
@@ -913,7 +921,7 @@ export function setGoalObjective(conversationId: string, text: string): string {
  * retargets this same save to the replacement conversation and repeats the barrier there.
  */
 export async function setGoalObjectiveNow(conversationId: string, text: string): Promise<string> {
-  const goal = text.trim();
+  const goal = checkedGoalObjective(text);
   return saveGoalControl(pendingGoalObjectives, conversationId, GOAL_OBJECTIVES_STATE, snapshotGoalObjectives, (targetConversationId) => {
     const next = new Map(goalObjectives);
     next.delete(targetConversationId);
@@ -1906,6 +1914,7 @@ async function requestDrivingDecision(
 }
 
 async function run(draft: GoalDraft): Promise<void> {
+  if (isPathOnlyGoalObjective(draft.objective)) return settle(draft, 'failed', 'goal_objective_path_only');
   if (await astraFinishOnly(draft.sessionId, draft.conversationId)) return settle(draft, 'no-reply');
   if (draft.mode === 'loop' && !await loopReplyHasAuthority(draft.sessionId, draft.conversationId, draft.turnId)) return settle(draft, 'no-reply');
   const { endpoint, reasoning } = draft;
@@ -2048,6 +2057,7 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
     if (!source || !await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) return null;
   }
   const objective = goalObjectiveFor(session.conversationId);
+  if (isPathOnlyGoalObjective(objective)) throw new Error('goal_objective_path_only');
   const { listInputs } = await import('./session/input.js');
   const inputs = await listInputs();
   const appInput = inputs.filter(entry => entry.sessionId === sessionId && entry.purpose !== 'decision' && !entry.finishOwner &&
@@ -2109,6 +2119,7 @@ export async function draftOpeningMessage(
   signal?.throwIfAborted();
   onProgress?.({ phase: 'preparing', text: '' });
   if (!goal) return { error: 'no_objective' };
+  if (isPathOnlyGoalObjective(goal)) return { error: 'goal_objective_path_only' };
   const settings = getConfig().goal;
   const endpoint = goalEndpoint();
   const backend = goalBackendFor(named ?? goalDrivingMode());

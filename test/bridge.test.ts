@@ -13922,6 +13922,30 @@ describe('the goal loop over the bridge', () => {
     expect((await request('GET', `/activity?conversationId=${chat}`)).body.goal.objective).toBe('');
   });
 
+  it('refuses a path-only Loop task before arming the chat, with an actionable nonretryable error', async () => {
+    await pair();
+    const chat = 'cafe0098-0000-4000-8000-000000000098';
+    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, enabled: false } });
+    const saved = await request('POST', '/goal/objective', {
+      body: { conversationId: chat, text: 'C:\\Users\\example\\Documents\\TASK-GOAL-20261011.txt', mode: 'loop' }
+    });
+    expect(saved.status).toBe(422);
+    expect(saved.body).toMatchObject({ error: 'goal_objective_path_only' });
+    expect(saved.body.retryable).toBeUndefined();
+    expect(goalObjectiveFor(chat)).toBe('');
+    expect(goalSwitchFor(chat)).toMatchObject({ own: false, enabled: false });
+    const valid = await request('POST', '/goal/objective', {
+      body: { conversationId: chat, text: 'Deliver the agreed implementation and test it', mode: 'goal' }
+    });
+    expect(valid.status).toBe(200);
+    const invalidReplacement = await request('POST', '/goal/objective', {
+      body: { conversationId: chat, text: 'C:\\Users\\example\\Documents\\TASK-GOAL-20261011.txt', mode: 'loop' }
+    });
+    expect(invalidReplacement.status).toBe(422);
+    expect(goalObjectiveFor(chat)).toBe('Deliver the agreed implementation and test it');
+    expect(goalSwitchFor(chat)).toMatchObject({ own: true, enabled: true, mode: 'goal' });
+  });
+
   /**
    * The other half of that rule, and the reason the composer can offer an Off at all.
    *

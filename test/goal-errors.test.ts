@@ -52,6 +52,7 @@ describe('Goal failure explanations', () => {
   });
 
   it('keeps uncertain delivery distinct from a safe retry and preserves readable errors', () => {
+    expect(goalErrorMessage('goal_objective_path_only')).toContain('paste its complete task text');
     expect(goalErrorMessage('goal_browser_send_unconfirmed')).toContain('avoid sending it twice');
     expect(goalErrorMessage('goal_browser_send_failed')).toContain('could not be delivered');
     expect(goalErrorMessage('Enter a task of at most 16000 characters')).toBe('Enter a task of at most 16000 characters');

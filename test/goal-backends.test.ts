@@ -321,6 +321,18 @@ describe('Goal decision backends', () => {
     expect(browser.request.mock.calls[0]?.[0]).toContain('Continue the loop request.');
     expect(browser.request.mock.calls[0]?.[0]).toContain('Finish my exact objective');
   });
+  it('refuses a legacy filename-only objective before contacting the external helper', async () => {
+    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, backend: 'chatgpt', loopBackend: 'chatgpt' } });
+    const conversationId = 'legacy-file-only-goal';
+    const sessionId = await recording(conversationId, 'Previous result');
+    // Old saved data must be observed, not silently rewritten or followed on disk.
+    goal.restoreGoalObjectives({ version: 1, savedAt: Date.now(), objectives: [{ conversationId,
+      objective: 'C:\\Users\\bitaz\\Documents\\Factory-Architect-Research\\FACTORY-EDIT-TASK-GOAL-vNEXT-20261011.txt' }] });
+    await expect(goal.draftFastFollowup(sessionId, undefined, undefined, undefined, 'goal'))
+      .rejects.toThrow('goal_objective_path_only');
+    expect(browser.request).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it.each(['api', 'chatgpt'] as const)('keeps the saved Loop task intact on every %s decision after history eviction', async backend => {
     const config = defaultConfig();
     await saveConfig({ ...config, goal: { ...config.goal, enabled: true, mode: 'loop', loopBackend: backend,
@@ -394,6 +406,13 @@ describe('Goal decision backends', () => {
   });
   it('opens offline Goal without API or browser calls and preserves exact instructions', async () => {
     expect(await goal.draftOpeningMessage('Finish this', 'goal')).toEqual({ reply: 'Finish this' + GOAL_MARKER_INSTRUCTION, model: 'Offline Goal' });
+    expect(browser.request).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(['goal', 'loop'] as const)('rejects a bare filename before a new %s chat reaches the helper', async mode => {
+    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, backend: 'chatgpt', loopBackend: 'chatgpt' } });
+    const pathOnly = 'C:\\Users\\bitaz\\Documents\\Factory-Architect-Research\\FACTORY-EDIT-TASK-GOAL-vNEXT-20261011.txt';
+    expect(await goal.draftOpeningMessage(pathOnly, mode)).toEqual({ error: 'goal_objective_path_only' });
     expect(browser.request).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });

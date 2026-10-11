@@ -83,6 +83,7 @@ import {
   goalDraftBusy,
   goalArmedFor,
   goalObjectiveFor,
+  isPathOnlyGoalObjective,
   goalPendingReplyFor,
   goalReplySourceTurn,
   consumeGoalReplyForInputNow,
@@ -1996,6 +1997,9 @@ function activateConversationGoalReply(id: string, active: boolean): Promise<boo
 async function saveConversationObjective(id: string, text: string, named: 'goal' | 'loop' | null,
   assertCurrent: () => Promise<void> = async () => undefined) {
   await assertCurrent();
+  // Validate before changing the per-chat mode: a path-only task is not usable by
+  // either helper and must never leave an enabled switch behind on a rejected save.
+  if (isPathOnlyGoalObjective(text)) throw new Error('goal_objective_path_only');
   if (goalWorkerChat(id)) throw new Error('goal_worker_chat');
   if (text.trim() && await conversationWasSuperseded(id)) throw new Error('conversation_superseded');
   if (text.trim() && isChatBlocked(id)) throw new Error('chat_blocked');
@@ -4035,7 +4039,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     catch (error) {
       const reason = error instanceof Error ? error.message : 'goal_objective_not_durable';
       const refused = ['goal_worker_chat', 'conversation_superseded', 'chat_blocked'].includes(reason);
-      return goalJson(res, refused ? 409 : 503, { error: reason, ...(!refused ? { retryable: true } : {}) }, origin);
+      const invalid = reason === 'goal_objective_path_only';
+      return goalJson(res, invalid ? 422 : refused ? 409 : 503, { error: reason, ...(!refused && !invalid ? { retryable: true } : {}) }, origin);
     }
   }
 

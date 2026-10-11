@@ -77,6 +77,7 @@ import {
   DEFAULT_GOAL_LOOP_SYSTEM_PROMPT,
   DEFAULT_GOAL_OBJECTIVE_SYSTEM_PROMPT,
   DEFAULT_GOAL_SYSTEM_PROMPT,
+  isPathOnlyGoalObjective,
   MAX_GOAL_SYSTEM_PROMPT_CHARS
 } from '../shared/goal.js';
 import { DEFAULT_HANDOFF_LENGTH, DEFAULT_HANDOFF_PROMPT, HANDOFF_LENGTHS, MAX_HANDOFF_PROMPT_CHARS, type HandoffLength } from '../shared/handoff.js';
@@ -6122,6 +6123,10 @@ export function initChat(next: Deps): void {
       if (!id) {
         const draft = objective.value, mode = $<HTMLSelectElement>('sessionObjectiveMode').value as 'goal' | 'loop';
         if (!draft.trim()) return;
+        if (isPathOnlyGoalObjective(draft)) {
+          toast(t('Paste the full task text into Goal/Loop. The helper cannot read a local filename.'));
+          return;
+        }
         const settings = confirmedComposerModel();
         if (!settings) { toast(t('Reload model choices and select an available model and thinking effort before sending.')); return; }
         closeObjectiveEditor();
@@ -6165,12 +6170,16 @@ export function initChat(next: Deps): void {
       const selection = selectionGeneration, draft = objective.value;
       const text = objective.value.trim();
       if (!text) return;
-      closeObjectiveEditor();
+      if (isPathOnlyGoalObjective(text)) {
+        toast(t('Paste the full task text into Goal/Loop. The helper cannot read a local filename.'));
+        return;
+      }
       const mode = $<HTMLSelectElement>('sessionObjectiveMode').value as 'goal' | 'loop';
       const button = $<HTMLButtonElement>(buttonId); button.dataset.busy = 'true'; paintTaskActions();
       const requestId = crypto.randomUUID(); goalProgress = { requestId, selection, phase: 'saving', text: '' }; paintGoalProgress();
       try {
         const saved = await run(api.setSessionObjective(id, text, mode));
+        if (saved && selectedId === id && selectionGeneration === selection) closeObjectiveEditor();
         if (goalProgress?.requestId === requestId) { goalProgress.phase = saved ? 'saved' : 'failed'; if (!saved) goalProgress.error = 'Task could not be saved'; paintGoalProgress(); }
         if (saved && selectedId === id && selectionGeneration === selection && objective.value === draft &&
             $<HTMLSelectElement>('sessionObjectiveMode').value === mode) { delete objective.dataset.edited; objective.dataset.saved = objective.value; }

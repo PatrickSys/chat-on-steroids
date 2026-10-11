@@ -95,6 +95,20 @@ it('withholds objective-based activation until its actual rename succeeds', asyn
   expect((await storedControls()).objectives).toEqual([{ conversationId: SOURCE, objective: 'Finish the accepted task' }]);
 });
 
+it('rejects a filename-only task without saving or arming the Goal/Loop controller', async () => {
+  const pathOnly = 'C:\\Users\\bitaz\\Documents\\Factory-Architect-Research\\FACTORY-EDIT-TASK-GOAL-vNEXT-20261011.txt';
+  expect(goal.isPathOnlyGoalObjective(pathOnly)).toBe(true);
+  expect(goal.isPathOnlyGoalObjective(`Read ${pathOnly} and continue the Factory`)).toBe(false);
+  expect(goal.isPathOnlyGoalObjective('C:\\docs\\a.md then use C:\\docs\\b.md')).toBe(false);
+  expect(goal.isPathOnlyGoalObjective(`Build the real product.\nReference: ${pathOnly}`)).toBe(false);
+  await expect(goal.setGoalObjectiveNow(SOURCE, pathOnly)).rejects.toThrow('goal_objective_path_only');
+  expect(goal.goalObjectiveFor(SOURCE)).toBe('');
+  expect(goal.goalArmedFor(SOURCE)).toBe(false);
+  expect((await storedControls()).objectives).toEqual([]);
+  expect(await goal.setGoalObjectiveNow(SOURCE, `Build the real product.\nReference: ${pathOnly}`))
+    .toContain('Build the real product.');
+});
+
 it.each([false, true])('never restores a cleared switch after a delayed save (rename rejected=%s)', async reject => {
   await goal.setGoalSwitchNow(SOURCE, 'goal', true);
   const gate = delayedWrite(goal.GOAL_SWITCHES_STATE, reject);

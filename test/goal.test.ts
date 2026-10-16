@@ -2642,6 +2642,30 @@ describe('the loop that never stops', () => {
     expect(seen[0]!.content).toBe(goal.goalLoopPrompt());
     expect(seen[1]!.content).toContain('scrape the prices into a csv');
   });
+
+  it('attempts bounded helper redraft when Loop turn has no recorded MCP work', async () => {
+    await loopMode();
+    const conversationId = 'c-loop-no-mcp-redraft';
+    const session = await createSession({ conversationId, title: 'loop no mcp' });
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message',
+      message: { text: 'diagnose the test suite', chars: 24, truncated: false }
+    });
+    await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId: 'turn-no-mcp' });
+    await appendEvent(session.id, {
+      source: 'extension', time: 1200, kind: 'assistant_message', final: true,
+      message: { text: 'completed with no tools', chars: 23, truncated: false }
+    });
+    await appendEvent(session.id, { source: 'extension', time: 1300, kind: 'turn_end', turnId: 'turn-no-mcp', outcome: 'completed' });
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+
+    const followup = await goal.draftFastFollowup(session.id);
+
+    expect(followup).toBe('run tests and fix');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('publishes actual opening response deltas before one validated final result', async () => {

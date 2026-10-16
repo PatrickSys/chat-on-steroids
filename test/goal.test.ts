@@ -28,7 +28,7 @@ vi.mock('electron', () => ({
 const { defaultConfig, initConfigPath, saveConfig } = await import('../src/main/config.js');
 const { initSecretsPath, setSecret } = await import('../src/main/secrets.js');
 const { initDurableStore } = await import('../src/main/durable.js');
-const { appendEvent, createSession, observeSessionModel, initSessionStore, resetSessionStoreForTests, readRecentEvents } = await import(
+const { appendEvent, createSession, observeSessionModel, initSessionStore, resetSessionStoreForTests, readRecentEvents, getSession, flushSessions } = await import(
   '../src/main/session/store.js'
 );
 const goal = await import('../src/main/goal.js');
@@ -2641,6 +2641,173 @@ describe('the loop that never stops', () => {
     });
     expect(seen[0]!.content).toBe(goal.goalLoopPrompt());
     expect(seen[1]!.content).toContain('scrape the prices into a csv');
+  });
+
+  // The real caller is Session finish: the model is inside an open turn whose finish hold is
+  // still active (ui.finishTool on, finishTurn unreleased), not reading a completed final answer.
+  const heldNoToolTurn = async (conversationId: string, turnId = 'turn-no-mcp') => {
+    await loopMode();
+    const { getConfig } = await import('../src/main/config.js');
+    await saveConfig({ ...getConfig(), ui: { ...getConfig().ui, finishTool: true } });
+    const session = await createSession({ conversationId, title: 'loop no mcp' });
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message',
+      message: { text: 'diagnose the test suite', chars: 24, truncated: false }
+    });
+    await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId });
+    return session.id;
+  };
+  const mcpCall = (sessionId: string, conversationId: string, turnId: string | undefined, tool = 'read') => appendEvent(sessionId, {
+    source: 'mcp', time: Date.now(), kind: 'tool_call', turnId, call: {
+      callId: `call-${tool}-${turnId}`, tool, attribution: 'request_id', requestId: `request-${tool}-${turnId}`, conversationId,
+      attributionMethod: 'request_id', outcome: 'ok', durationMs: 1, args: { text: '{}', chars: 2, truncated: false },
+      result: { text: 'ok', chars: 2, truncated: false }, summary: { kind: 'read', tone: 'neutral', title: 'Read' }
+    }
+  });
+
+  it('records the one no-tool redraft on the held finishTurn', async () => {
+    const sessionId = await heldNoToolTurn('c-loop-no-mcp-redraft');
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+
+    const followup = await goal.draftFastFollowup(sessionId);
+
+    expect(followup).toBe('run tests and fix');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await getSession(sessionId))?.finishTurn?.noToolRedraftAt).toEqual(expect.any(Number));
+  });
+
+  it('spends the one redraft per held turn, survives a restart, and stalls visibly instead of calling the helper again', async () => {
+    const conversationId = 'c-loop-no-mcp-stalled';
+    const sessionId = await heldNoToolTurn(conversationId);
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+    expect(await goal.draftFastFollowup(sessionId)).toBe('run tests and fix');
+
+    // Same held turn, repeated finish call, even after the in-memory store is rebuilt from disk.
+    await flushSessions(); resetSessionStoreForTests(); initSessionStore(dir);
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toMatchObject({ message: 'loop_stalled', retryable: false });
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // The next turn inherits the spent redraft; a finish call alone is not tool work.
+    await appendEvent(sessionId, { source: 'extension', time: 1200, kind: 'turn_end', turnId: 'turn-no-mcp', outcome: 'completed' });
+    await appendEvent(sessionId, { source: 'extension', time: 1300, kind: 'turn_start', turnId: 'turn-no-mcp-2' });
+    await mcpCall(sessionId, conversationId, 'turn-no-mcp-2', 'session_finish');
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // A real tool call clears it: the next no-tool turn gets its one redraft again.
+    await mcpCall(sessionId, conversationId, 'turn-no-mcp-2');
+    expect((await getSession(sessionId))?.finishTurn?.noToolRedraftAt).toBeUndefined();
+    expect(await goal.draftFastFollowup(sessionId)).toBe('run tests and fix');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts a helper stop as the one redraft, then stalls on every later call', async () => {
+    const sessionId = await heldNoToolTurn('c-loop-no-mcp-stop');
+    const fetch = vi.fn(async () => decision('stop'));
+    globalThis.fetch = fetch as never;
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    const stalled: any = (await readRecentEvents(sessionId, 50)).find((event: any) => event.progressId === 'loop-stalled:turn-no-mcp');
+    expect(stalled?.message?.text).toContain('the helper wrote no follow-up, so nothing was delivered');
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not reset or counted by a foreign or turnless tool call, nor redrafted on a foreign finish authority', async () => {
+    const conversationId = 'c-loop-no-mcp-foreign';
+    const sessionId = await heldNoToolTurn(conversationId);
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+    expect(await goal.draftFastFollowup(sessionId)).toBe('run tests and fix');
+    await mcpCall(sessionId, 'other-conversation', 'turn-no-mcp');
+    await mcpCall(sessionId, conversationId, undefined);
+    await mcpCall(sessionId, conversationId, 'older-turn');
+    expect((await getSession(sessionId))?.finishTurn?.noToolRedraftAt).toEqual(expect.any(Number));
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const stalled: any = (await readRecentEvents(sessionId, 50)).find((event: any) => event.progressId === 'loop-stalled:turn-no-mcp');
+    expect(stalled?.message?.text).toContain('One recovery attempt was used and no tool call followed');
+
+    // A finish authority that names another chat is not a held turn: no redraft, same as a completed one.
+    const foreign = await heldNoToolTurn('c-loop-no-mcp-foreign-finish', 'turn-foreign');
+    const { recordProgress } = await import('../src/main/session/recorder.js');
+    await recordProgress(foreign, 'foreign-finish', 'foreign notice', undefined, 'turn-foreign', { state: 'notified', conversationId: 'other-conversation' });
+    expect((await getSession(foreign))?.finishTurn?.conversationId).toBe('other-conversation');
+    expect(await goal.draftFastFollowup(foreign)).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives Loop a fresh redraft after it is switched Off and On', async () => {
+    const conversationId = 'c-loop-no-mcp-switch';
+    const sessionId = await heldNoToolTurn(conversationId);
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+    expect(await goal.draftFastFollowup(sessionId)).toBe('run tests and fix');
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await goal.setGoalSwitchNow(conversationId, 'loop', false);
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    expect(await goal.draftFastFollowup(sessionId)).toBe('run tests and fix');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never redrafts a completed turn without recorded MCP work', async () => {
+    const sessionId = await heldNoToolTurn('c-loop-no-mcp-completed');
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+    await appendEvent(sessionId, { source: 'extension', time: 1200, kind: 'turn_end', turnId: 'turn-no-mcp', outcome: 'completed' });
+    expect(await goal.draftFastFollowup(sessionId)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('attempts bounded helper redraft when Loop turn has no recorded MCP work', async () => {
+    await loopMode();
+    const config = (await import('../src/main/config.js')).getConfig();
+    await saveConfig({ ...config, ui: { ...config.ui, finishTool: true } });
+    const conversationId = 'c-loop-no-mcp-redraft';
+    const session = await createSession({ conversationId, title: 'loop no mcp' });
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message',
+      message: { text: 'diagnose the test suite', chars: 24, truncated: false }
+    });
+    await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId: 'turn-no-mcp' });
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+
+    const followup = await goal.draftFastFollowup(session.id);
+
+    expect(followup).toBe('run tests and fix');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await expect(goal.draftFastFollowup(session.id)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const events = await readRecentEvents(session.id, 50);
+    const stalled: any = events.find((event: any) => event.kind === 'progress' && event.progressId === 'loop-stalled:turn-no-mcp');
+    expect(stalled).toBeDefined();
+    expect(stalled?.message?.text).toContain('Stalled');
+  });
+
+  it('rejects with loop_stalled on helper stop during active hold with no MCP work', async () => {
+    await loopMode();
+    const config = (await import('../src/main/config.js')).getConfig();
+    await saveConfig({ ...config, ui: { ...config.ui, finishTool: true } });
+    const conversationId = 'c-loop-no-mcp-stop';
+    const session = await createSession({ conversationId, title: 'loop no mcp stop' });
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message',
+      message: { text: 'diagnose the test suite', chars: 24, truncated: false }
+    });
+    await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId: 'turn-no-mcp-stop' });
+    const fetch = vi.fn(async () => decision('stop'));
+    globalThis.fetch = fetch as never;
+
+    await expect(goal.draftFastFollowup(session.id)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

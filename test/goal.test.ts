@@ -2666,6 +2666,35 @@ describe('the loop that never stops', () => {
     expect(followup).toBe('run tests and fix');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('stops visibly, not silently, when a second Loop turn in a row has no recorded MCP work', async () => {
+    await loopMode();
+    const conversationId = 'c-loop-no-mcp-stalled';
+    const session = await createSession({ conversationId, title: 'loop stalled' });
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message',
+      message: { text: 'diagnose the test suite', chars: 24, truncated: false }
+    });
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+    const noToolTurn = async (turnId: string, time: number): Promise<void> => {
+      await appendEvent(session.id, { source: 'extension', time, kind: 'turn_start', turnId });
+      await appendEvent(session.id, { source: 'extension', time: time + 100, kind: 'turn_end', turnId, outcome: 'completed' });
+    };
+    const stalledNotes = async (): Promise<number> => (await readRecentEvents(session.id, 20, { kinds: ['note'] }))
+      .filter(event => event.kind === 'note' && event.message?.text.includes('Loop stalled')).length;
+
+    await noToolTurn('turn-no-mcp-1', 1100);
+    expect(await goal.draftFastFollowup(session.id)).toBe('run tests and fix');
+    expect(await stalledNotes()).toBe(0);
+
+    await noToolTurn('turn-no-mcp-2', 1400);
+    expect(await goal.draftFastFollowup(session.id)).toBeNull();
+    expect(await goal.draftFastFollowup(session.id)).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await stalledNotes()).toBe(1);
+  });
 });
 
 it('publishes actual opening response deltas before one validated final result', async () => {

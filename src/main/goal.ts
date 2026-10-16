@@ -1542,6 +1542,7 @@ export function resetGoalStateForTests(): void {
   pendingGoalSwitches.clear();
   drafts.clear();
   goalReplies.clear();
+  loopNoToolTurns.clear();
   goalObjectives.clear();
   goalSwitches.clear();
   goalSwitchWrites = Promise.resolve();
@@ -2044,6 +2045,32 @@ async function run(draft: GoalDraft): Promise<void> {
  * the standing switch, which is how a run started from "add specific loop" could open — and
  * then continue — as a Goal.
  */
+/** Loop turns in a row, per chat, that recorded no MCP call. Reset by a turn that did. */
+const loopNoToolTurns = new Map<string, { source: string; streak: number }>();
+const LOOP_NO_TOOL_REDRAFTS = 1;
+
+/**
+ * A Loop turn with no recorded MCP call gets one bounded redraft through the ordinary follow-up
+ * path; a second one in a row stops with a visible note instead of a silent null. A source the
+ * reply ledger already settled as handled (foreign, stale or unattributed proof) stays refused.
+ */
+async function loopNoToolRedraft(sessionId: string, conversationId: string, source: string): Promise<boolean> {
+  const ruled = goalReplies.get(conversationId);
+  if (ruled?.sessionId === sessionId && ruled.state === 'handled' &&
+      await goalReplySourceTurn(sessionId, ruled.silenceSourceTurnId ?? ruled.turnId) === source) return false;
+  const seen = loopNoToolTurns.get(conversationId);
+  const streak = seen?.source === source ? seen.streak : (seen?.streak ?? 0) + 1;
+  loopNoToolTurns.set(conversationId, { source, streak });
+  if (streak <= LOOP_NO_TOOL_REDRAFTS) return true;
+  logWarn(`goal: loop stalled for ${conversationId}; ${streak} turns in a row made no tool call after a redraft`);
+  if (seen?.source !== source) {
+    const { recordNote } = await import('./session/recorder.js');
+    await recordNote(sessionId, 'Loop stalled: the last two turns made no tool calls, even after one follow-up, so Loop stopped drafting. ' +
+      'Check the chat, then send a message or switch Loop off and on to continue.').catch(() => undefined);
+  }
+  return false;
+}
+
 /** Finish uses the selected Goal/Loop driver; its caller owns delivery and hold release. */
 export async function draftFastFollowup(sessionId: string, signal: AbortSignal = AbortSignal.timeout(180000), preparedMessages?: ChatMessage[], publish?: GoalRequest['publish'], mode: GoalMode = 'loop'): Promise<string | null> {
   const backend = goalBackendFor(mode);
@@ -2057,7 +2084,9 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
   if (mode === 'loop') {
     const [start] = await readRecentEvents(sessionId, 1, { kinds: ['turn_start'] });
     const source = session.activeTurnId ?? start?.turnId;
-    if (!source || !await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) return null;
+    if (!source) return null;
+    if (await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) loopNoToolTurns.delete(session.conversationId);
+    else if (!await loopNoToolRedraft(sessionId, session.conversationId, source)) return null;
   }
   const objective = goalObjectiveFor(session.conversationId);
   const { listInputs } = await import('./session/input.js');

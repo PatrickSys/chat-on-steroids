@@ -1542,7 +1542,6 @@ export function resetGoalStateForTests(): void {
   pendingGoalSwitches.clear();
   drafts.clear();
   goalReplies.clear();
-  loopNoToolTurns.clear();
   goalObjectives.clear();
   goalSwitches.clear();
   goalSwitchWrites = Promise.resolve();
@@ -2045,34 +2044,18 @@ async function run(draft: GoalDraft): Promise<void> {
  * the standing switch, which is how a run started from "add specific loop" could open — and
  * then continue — as a Goal.
  */
-/** Loop turns in a row, per chat, that recorded no MCP call. Reset by a turn that did. */
-const loopNoToolTurns = new Map<string, { source: string; streak: number }>();
-const LOOP_NO_TOOL_REDRAFTS = 1;
-
-/**
- * A Loop turn with no recorded MCP call gets one bounded redraft through the ordinary follow-up
- * path; a second one in a row stops with a visible note instead of a silent null. A source the
- * reply ledger already settled as handled (foreign, stale or unattributed proof) stays refused.
- */
-async function loopNoToolRedraft(sessionId: string, conversationId: string, source: string): Promise<boolean> {
-  const ruled = goalReplies.get(conversationId);
-  if (ruled?.sessionId === sessionId && ruled.state === 'handled' &&
-      await goalReplySourceTurn(sessionId, ruled.silenceSourceTurnId ?? ruled.turnId) === source) return false;
-  const seen = loopNoToolTurns.get(conversationId);
-  const streak = seen?.source === source ? seen.streak : (seen?.streak ?? 0) + 1;
-  loopNoToolTurns.set(conversationId, { source, streak });
-  if (streak <= LOOP_NO_TOOL_REDRAFTS) return true;
-  logWarn(`goal: loop stalled for ${conversationId}; ${streak} turns in a row made no tool call after a redraft`);
-  if (seen?.source !== source) {
-    const { recordNote } = await import('./session/recorder.js');
-    await recordNote(sessionId, 'Loop stalled: the last two turns made no tool calls, even after one follow-up, so Loop stopped drafting. ' +
-      'Check the chat, then send a message or switch Loop off and on to continue.').catch(() => undefined);
-  }
-  return false;
+/** The one visible, non-retryable end of a no-tool Loop turn: a progress row plus a typed error, never a silent null. */
+async function loopStalled(sessionId: string, conversationId: string, turnId: string): Promise<TaskRequestError> {
+  logWarn(`goal: loop stalled for ${conversationId}; the turn after one redraft made no tool call`);
+  const { recordProgress } = await import('./session/recorder.js');
+  await recordProgress(sessionId, `loop-stalled:${turnId}`, 'Stalled: this Loop turn made no tool call, even after one follow-up. Automatic continuation is paused; switch Loop off and on to try again.',
+    undefined, turnId);
+  return new TaskRequestError('loop_stalled', false);
 }
 
 /** Finish uses the selected Goal/Loop driver; its caller owns delivery and hold release. */
 export async function draftFastFollowup(sessionId: string, signal: AbortSignal = AbortSignal.timeout(180000), preparedMessages?: ChatMessage[], publish?: GoalRequest['publish'], mode: GoalMode = 'loop'): Promise<string | null> {
+  let redraftTurn: string | null = null;
   const backend = goalBackendFor(mode);
   const settings = getConfig().goal;
   const endpoint = goalEndpoint();
@@ -2085,8 +2068,18 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
     const [start] = await readRecentEvents(sessionId, 1, { kinds: ['turn_start'] });
     const source = session.activeTurnId ?? start?.turnId;
     if (!source) return null;
-    if (await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) loopNoToolTurns.delete(session.conversationId);
-    else if (!await loopNoToolRedraft(sessionId, session.conversationId, source)) return null;
+    // Only the exact held turn may be redrafted without MCP proof; a completed or foreign turn keeps its refusal.
+    const finish = session.finishTurn;
+    const held = session.activeTurnId === source && finish?.turnId === source && !finish.released && getConfig().ui.finishTool === true;
+    // The one redraft is a durable receipt on the held turn (reducer in the session store), spent
+    // until a real tool call or a Loop Off/On; a finish call alone is not tool work.
+    if (held && finish.noToolRedraftAt !== undefined && finish.noToolRedraftAt >= (goalSwitches.get(session.conversationId)?.at ?? 0)) {
+      throw await loopStalled(sessionId, session.conversationId, source);
+    }
+    if (!await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) {
+      if (!held) return null;
+      redraftTurn = source;
+    }
   }
   const objective = goalObjectiveFor(session.conversationId);
   const { listInputs } = await import('./session/input.js');
@@ -2098,7 +2091,7 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
   const prompt = mode === 'loop' ? settings.loopPrompt : objective ? settings.objectivePrompt : settings.prompt;
   const decision = backend === 'templates'
     ? templateGoalDecision(messages.filter(message => message.role === 'assistant').at(-1)?.content ?? '', Math.floor(Math.random() * 200), Math.floor(Math.random() * 200))
-    : await requestDrivingDecision({ sourceSessionId: sessionId, backend, endpoint, reasoning: settings.reasoning, key: key ?? '', model: settings.model, mode,
+    : await (redraftTurn ? requestGoalDecision : requestDrivingDecision)({ sourceSessionId: sessionId, backend, endpoint, reasoning: settings.reasoning, key: key ?? '', model: settings.model, mode,
     system: objective ? [prompt, goalObjectiveMessage(objective)] : [prompt],
     messages,
     trailer: mode === 'loop' ? GOAL_LOOP_TRAILER : objective ? GOAL_OBJECTIVE_TRAILER : GOAL_SYSTEM_TRAILER, signal, publish })
@@ -2107,8 +2100,15 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
         signal.throwIfAborted();
         throw nativeGoalFailure(`request_failed: ${error instanceof Error ? error.message : error}`, backend);
       });
+  if (redraftTurn && (decision.action === 'continue' || decision.action === 'stop')) {
+    // Spent once the helper has answered (continue or stop); a transport failure retries without spending it.
+    const { recordProgress } = await import('./session/recorder.js');
+    if (!await recordProgress(sessionId, `loop-redraft:${redraftTurn}:${Date.now()}`, 'This Loop turn made no tool call; one follow-up was drafted. A turn that again makes none stops Loop.',
+      undefined, redraftTurn, { state: 'redraft', conversationId: session.conversationId })) throw new Error('Loop redraft could not be recorded; no follow-up was sent');
+  }
   if (decision.action === 'stop') {
-    if (mode === 'loop') throw new Error('loop_stop_refused');
+    // The one no-tool redraft is a single helper call: a stop there ends the turn visibly, with no re-asking.
+    if (mode === 'loop') throw redraftTurn ? await loopStalled(sessionId, session.conversationId, redraftTurn) : new Error('loop_stop_refused');
     return null;
   }
   if (decision.action !== 'continue') throw nativeGoalFailure('error' in decision ? decision.error : 'Goal did not return a usable follow-up', backend,

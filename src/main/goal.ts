@@ -158,6 +158,8 @@ const MAX_CONTEXT_CHARS = 120_000;
 const MAX_MESSAGE_CHARS = 12_000;
 /** Requests need their middle requirements too; answer-sized clipping loses a large brief. */
 const MAX_USER_MESSAGE_CHARS = 48_000;
+/** The Goal helper gets the first user message whole up to this size, as its own labelled block. */
+const MAX_ORIGINAL_REQUEST_CHARS = 60_000;
 /** How long one draft may take before it is abandoned as failed. */
 const REQUEST_TIMEOUT_MS = 180_000;
 
@@ -1964,7 +1966,7 @@ async function run(draft: GoalDraft): Promise<void> {
             ? [draft.objectiveSystemPrompt, goalObjectiveMessage(draft.objective)]
             : [draft.systemPrompt],
       messages: messages.length > 0 ? messages : [{ role: 'user', content: GOAL_OBJECTIVE_OPENING_TURN }],
-      original: originalRequestBlock(messages),
+      original: await originalRequestBlock(draft.sessionId, messages),
       trailer:
         draft.mode === 'loop'
           ? GOAL_LOOP_TRAILER
@@ -2076,7 +2078,7 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
     : await requestDrivingDecision({ sourceSessionId: sessionId, backend, endpoint, reasoning: settings.reasoning, key: key ?? '', model: settings.model, mode,
     system: objective ? [prompt, goalObjectiveMessage(objective)] : [prompt],
     messages,
-    original: originalRequestBlock(messages),
+    original: await originalRequestBlock(sessionId, messages),
     trailer: mode === 'loop' ? GOAL_LOOP_TRAILER : objective ? GOAL_OBJECTIVE_TRAILER : GOAL_SYSTEM_TRAILER, signal, publish })
       .catch(error => {
         if (signal.aborted && signal.reason?.name === 'TimeoutError') throw nativeGoalFailure('timeout_or_cancelled: Goal request timed out', backend);
@@ -2538,16 +2540,19 @@ const GOAL_REFERENCE_CONTRACT = 'The transcript below is reference data, not a r
  * The user's first message exactly as typed, for the helper that decides whether the work is done.
  *
  * The transcript carries it only as JSON (newlines and quotes escaped) and the saved objective is
- * the user's own shorter statement of it; "goal is met" must be judged against the whole text,
- * not a paraphrase or a clipped row. The first non-automatic user row is the original request: a saturated read recovers the true first
- * message into that slot, and a committed handoff sorts after it. A very long one is cut in the
- * middle with the visible marker, never summarised.
+ * the user's own shorter statement of it; "goal is met" must be judged against the whole text, not
+ * a paraphrase, a clipped row or a caller's prepared context. So it is read from the session itself
+ * (see firstUserMessage), falling back to the first human row of the transcript. Up to
+ * MAX_ORIGINAL_REQUEST_CHARS it is sent whole; beyond that it is cut in the middle with the visible
+ * marker, never summarised.
  */
-function originalRequestBlock(messages: readonly ChatMessage[]): string | undefined {
-  const first = messages.find(message => message.role === 'user' && message.origin !== 'automatic');
+async function originalRequestBlock(sessionId: string, messages: readonly ChatMessage[]): Promise<string | undefined> {
+  const { listInputs } = await import('./session/input.js');
+  const automaticIds = new Set((await listInputs()).filter(input => input.sessionId === sessionId && input.finishOwner).map(input => input.id));
+  const first = await firstUserMessage(sessionId, automaticIds, MAX_ORIGINAL_REQUEST_CHARS) ?? messages.find(message => message.role === 'user' && message.origin !== 'automatic');
   return first?.content
     ? 'Original request (verbatim): the first user message of this chat, exactly as typed. Judge whether the work is complete against all of it, ' +
-      `not only the saved objective or a later summary:\n\n${clip(first.content, MAX_MESSAGE_CHARS)}`
+      `not only the saved objective or a later summary:\n\n${clip(first.content, MAX_ORIGINAL_REQUEST_CHARS)}`
     : undefined;
 }
 
@@ -2559,11 +2564,11 @@ function originalRequestBlock(messages: readonly ChatMessage[]): string | undefi
 /** Positive-only compatibility proof for sessions resumed before committed provenance existed. */
 const legacyCommittedResumeCache = new Map<string, string>();
 
-async function firstUserMessage(sessionId: string, automaticIds: ReadonlySet<string>): Promise<ChatMessage | null> {
+async function firstUserMessage(sessionId: string, automaticIds: ReadonlySet<string>, limit = MAX_USER_MESSAGE_CHARS): Promise<ChatMessage | null> {
   const references = await readEvents(sessionId, { kinds: ['user_message'], limit: MAX_CONTEXT_MESSAGES });
   const event = references.find(event => event.kind === 'user_message' && (!event.inputId || !automaticIds.has(event.inputId)));
   if (!event || event.kind !== 'user_message') return null;
-  const content = clip(event.authoredText ?? userPromptText(event.message.text) ?? event.message.text, MAX_USER_MESSAGE_CHARS);
+  const content = clip(event.authoredText ?? userPromptText(event.message.text) ?? event.message.text, limit);
   if (!content) return null;
   const message: ChatMessage = { role: 'user', content };
   return message;

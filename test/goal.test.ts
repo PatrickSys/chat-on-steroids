@@ -2966,7 +2966,7 @@ describe('the original request reaches the helper verbatim', () => {
   });
 
   it('cuts a very long starter visibly, keeping its start and its end', async () => {
-    const long = `START-MARKER ${'filler line\n'.repeat(3_000)} END-MARKER`;
+    const long = `START-MARKER ${'filler line\n'.repeat(8_000)} END-MARKER`;
     const sessionId = await chat('c-verbatim-long', long);
     const box = capture();
     goal.startGoalDraft({ sessionId, conversationId: 'c-verbatim-long', turnId: 'g-verbatim-long' });
@@ -2978,5 +2978,16 @@ describe('the original request reaches the helper verbatim', () => {
     expect(block).toContain('END-MARKER');
     expect(block).toContain('[… cut …]');
     expect(block.length).toBeLessThan(long.length);
+  });
+
+  it('sends a starter of up to 60000 characters whole, from the session, even when the caller prepared a summary', async () => {
+    const big = `BEGIN ${'x'.repeat(58_000)} ${starter} FINISH`;
+    const sessionId = await chat('c-verbatim-big', big);
+    goal.setGoalObjective('c-verbatim-big', 'ship the importer');
+    const box = capture();
+    const prepared = [{ role: 'user' as const, content: 'Summary: importer work in progress' }];
+    expect(await goal.draftFastFollowup(sessionId, undefined, prepared, undefined, 'goal')).toBe('next step');
+    expect(box.system.some(content => content.endsWith(`:\n\n${big}`))).toBe(true);
+    expect(box.system.some(content => content.includes('[… cut …]'))).toBe(false);
   });
 });

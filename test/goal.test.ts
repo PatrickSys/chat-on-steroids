@@ -2923,3 +2923,60 @@ describe('a custom OpenAI-compatible provider', () => {
     expect(goal.resolveGoalBaseUrl({ kind: 'openrouter', baseUrl: '' })).toBe('https://openrouter.ai/api/v1');
   });
 });
+
+describe('the original request reaches the helper verbatim', () => {
+  const starter = 'Ship the importer.\n\n  1. keep the "legacy" flag: it must stay\n  2. no new deps\t(tabs matter)\nDone means: suite green, README updated.';
+
+  async function chat(conversationId: string, first: string): Promise<string> {
+    const session = await createSession({ title: 'verbatim', conversationId });
+    await appendEvent(session.id, { time: 1_000, source: 'extension', kind: 'user_message', message: { text: first, truncated: false, chars: first.length } });
+    await appendEvent(session.id, { time: 1_100, source: 'extension', kind: 'assistant_message', final: true, message: { text: 'importer written, README pending', truncated: false, chars: 31 } });
+    await appendEvent(session.id, { time: 1_200, source: 'extension', kind: 'user_message', message: { text: 'also handle empty files', truncated: false, chars: 23 } });
+    return session.id;
+  }
+
+  /** Every system message of the outgoing request, plus the raw body for substring checks. */
+  function capture(): { system: string[]; raw: string } {
+    const box = { system: [] as string[], raw: '' };
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      box.raw = String(init.body);
+      box.system = (JSON.parse(box.raw) as { messages: { role: string; content: string }[] }).messages.filter(message => message.role === 'system').map(message => message.content);
+      return decision('continue', 'next step');
+    }) as never;
+    return box;
+  }
+
+  it('labels the first user message and sends it as typed, not JSON-escaped', async () => {
+    const sessionId = await chat('c-verbatim-run', starter);
+    goal.setGoalObjective('c-verbatim-run', 'ship the importer');
+    const box = capture();
+    goal.startGoalDraft({ sessionId, conversationId: 'c-verbatim-run', turnId: 'g-verbatim-run' });
+    expect((await settled('c-verbatim-run')).stage).toBe('ready');
+    expect(box.system.some(content => content.includes('Original request (verbatim)') && content.includes(starter))).toBe(true);
+    // The saved objective is still sent next to it, and the later correction stays in the transcript.
+    expect(box.system.some(content => content.includes('ship the importer'))).toBe(true);
+    expect(box.raw).toContain('also handle empty files');
+  });
+
+  it('does the same for the finish follow-up, whichever mode drives it', async () => {
+    const sessionId = await chat('c-verbatim-finish', starter);
+    const box = capture();
+    expect(await goal.draftFastFollowup(sessionId, undefined, undefined, undefined, 'goal')).toBe('next step');
+    expect(box.system.some(content => content.includes('Original request (verbatim)') && content.includes(starter))).toBe(true);
+  });
+
+  it('cuts a very long starter visibly, keeping its start and its end', async () => {
+    const long = `START-MARKER ${'filler line\n'.repeat(3_000)} END-MARKER`;
+    const sessionId = await chat('c-verbatim-long', long);
+    const box = capture();
+    goal.startGoalDraft({ sessionId, conversationId: 'c-verbatim-long', turnId: 'g-verbatim-long' });
+    expect((await settled('c-verbatim-long')).stage).toBe('ready');
+    const block = box.system.find(content => content.includes('Original request (verbatim)'))!;
+    expect(block).toBeDefined();
+    expect(block.startsWith('Original request (verbatim')).toBe(true);
+    expect(block).toContain('START-MARKER');
+    expect(block).toContain('END-MARKER');
+    expect(block).toContain('[… cut …]');
+    expect(block.length).toBeLessThan(long.length);
+  });
+});

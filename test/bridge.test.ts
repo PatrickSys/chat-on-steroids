@@ -15020,7 +15020,8 @@ describe('the goal loop over the bridge', () => {
   });
 
   /** A missing page pickup gets a durable, visible stop instead of an endless reload loop. */
-  it('stops queued pickup after three persisted reload attempts and preserves the original input', async () => {
+  it.each(['success', 'changed', 'error'] as const)(
+    'stops queued pickup after three persisted attempts and preserves the original input (%s)', async outcome => {
     vi.useFakeTimers();
     const input = await import('../src/main/session/input.js');
     const { resetInputForTests, enqueueInput } = input;
@@ -15028,13 +15029,14 @@ describe('the goal loop over the bridge', () => {
     try {
       await writeDurableNow('session-input', []);
       await pair();
-      const chat = 'cafe0175-0000-4000-8000-000000000175';
+      const chat = randomUUID();
+      const inputId = randomUUID();
       await request('POST', '/events', { body: { conversationId: chat, events: [
         { kind: 'user_message', time: Date.now(), text: 'work', messageId: 'uncollected-user' },
         { kind: 'turn_start', time: Date.now(), turnId: 'uncollected-turn' }
       ] } });
       const session = (await findSessionByConversation(chat, { requireUnique: true }))!;
-      await enqueueInput({ id: 'abca0175-0000-4000-8000-000000000175', sessionId: session.id,
+      await enqueueInput({ id: inputId, sessionId: session.id,
         text: 'next step', mode: 'after-turn', dueAt: Date.now(), model: null, reasoningEffort: null });
       await vi.advanceTimersByTimeAsync(1);
       await request('POST', '/events', { body: { conversationId: chat, events: [
@@ -15042,21 +15044,29 @@ describe('the goal loop over the bridge', () => {
       ] } });
       await recordFinalForTest(chat, 'uncollected-turn');
 
-      // Reloaded on schedule and never collected, which is the whole case.
+      const acknowledge = async (repair: { token: string }) => {
+        expect((await request('POST', '/repairs/claim', { body: { token: repair.token } })).body.allowed).toBe(true);
+        const receipt = outcome === 'success'
+          ? `/status?repaired=${repair.token}&repairAction=reloaded`
+          : `/status?repairFailed=${repair.token}&repairAction=reloaded&why=${outcome}&detail=navigating`;
+        expect((await request('GET', receipt)).status).toBe(200);
+        expect((await request('GET', '/status')).body.repairs).toEqual([]);
+      };
+      // The saved schedule also owns attempts where the browser positively reports no action.
       for (const minutes of [2, 5]) {
         await vi.advanceTimersByTimeAsync(minutes * 60_000);
         await sweepStaleSwarm(Date.now());
         const repair = (await request('GET', '/status')).body.repairs?.[0];
         expect(repair).toMatchObject({ conversationId: chat, reason: 'goal' });
-        await request('GET', `/status?repaired=${repair.token}&repairAction=reloaded`);
+        await acknowledge(repair);
       }
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       await sweepStaleSwarm(Date.now());
       const third = (await request('GET', '/status')).body.repairs?.[0];
       expect(third).toMatchObject({ conversationId: chat, reason: 'goal' });
-      await request('GET', `/status?repaired=${third.token}&repairAction=reloaded`);
+      await acknowledge(third);
 
-      const row = (await input.listInputs()).find(entry => entry.id === 'abca0175-0000-4000-8000-000000000175');
+      const row = (await input.listInputs()).find(entry => entry.id === inputId);
       expect(row).toMatchObject({ text: 'next step', state: 'queued', pickupRecovery: { attempts: 3, stoppedAt: Date.now() } });
       expect((await sessionControlsFor(session.id)).recovery).toContainEqual({
         kind: 'pickup-stopped', deadline: Date.now(), attempts: 3, next: 'queue'

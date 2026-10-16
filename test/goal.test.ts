@@ -2760,7 +2760,7 @@ describe('the loop that never stops', () => {
     await expect(goal.draftFastFollowup(session.id)).rejects.toThrow('loop_stalled');
     expect(fetch).toHaveBeenCalledTimes(1);
     const events = await readRecentEvents(session.id, 50);
-    const stalled = events.find((event: any) => event.kind === 'progress' && event.progressId === 'loop-stalled:turn-no-mcp');
+    const stalled: any = events.find((event: any) => event.kind === 'progress' && event.progressId === 'loop-stalled:turn-no-mcp');
     expect(stalled).toBeDefined();
     expect(stalled?.message?.text).toContain('Stalled');
   });

@@ -175,7 +175,7 @@ const REQUEST_TIMEOUT_MS = 180_000;
  * belongs to the page's Goal loop, which is the only place that can tell whether the turn is
  * still the one being answered. This is what that loop reads, published as `retryable`.
  */
-const SETTLED_FAILURE = /^(?:auth_rejected|out_of_credit|unknown_model|no_api_key|no_conversation|no_objective|invalid_provider|goal_marker_missing|goal_browser_cancelled|goal_browser_send_unconfirmed|goal_browser_send_failed)(?:$|:)/;
+const SETTLED_FAILURE = /^(?:auth_rejected|out_of_credit|unknown_model|no_api_key|no_conversation|no_objective|invalid_provider|goal_marker_missing|original_request_too_large|goal_browser_cancelled|goal_browser_send_unconfirmed|goal_browser_send_failed)(?:$|:)/;
 
 /** One failure classification shared by ordinary drafts and the conversation-less opening request. */
 function retryableGoalFailure(error: string): boolean {
@@ -1742,6 +1742,10 @@ async function requestGoalDecision(request: GoalRequest): Promise<GoalDecision |
     let omitted = false;
     const incomplete = replacement + ' Some older reference rows or text were omitted to fit the browser; absence is not completion.';
     const limit = goalHelperPromptLimit();
+    // The original request is never trimmed. If it cannot fit even with no transcript, fail visibly.
+    if (request.original && render([], incomplete).length > limit) {
+      throw new TaskRequestError(`original_request_too_large: with the first message the helper prompt exceeds ${limit} characters`);
+    }
     while (render(reference, omitted ? incomplete : replacement).length > limit) {
       const firstUser = reference.findIndex(message => message.role === 'user');
       const last = reference.length - 1;
@@ -1966,7 +1970,7 @@ async function run(draft: GoalDraft): Promise<void> {
             ? [draft.objectiveSystemPrompt, goalObjectiveMessage(draft.objective)]
             : [draft.systemPrompt],
       messages: messages.length > 0 ? messages : [{ role: 'user', content: GOAL_OBJECTIVE_OPENING_TURN }],
-      original: await originalRequestBlock(draft.sessionId, messages),
+      original: await originalRequestBlock(draft.sessionId),
       trailer:
         draft.mode === 'loop'
           ? GOAL_LOOP_TRAILER
@@ -2019,7 +2023,7 @@ async function run(draft: GoalDraft): Promise<void> {
     const detail = (err as Error).message;
     const failure = abort.signal.aborted
       ? 'timeout_or_cancelled'
-      : detail === 'reply_too_long' || detail === 'stream_record_too_long' || detail.startsWith('goal_browser_')
+      : detail === 'reply_too_long' || detail === 'stream_record_too_long' || detail.startsWith('goal_browser_') || detail.startsWith('original_request_too_large')
         ? detail
         : `request_failed: ${detail}`;
     logWarn(`goal: draft for ${draft.conversationId} failed — ${failure}`);
@@ -2078,9 +2082,10 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
     : await requestDrivingDecision({ sourceSessionId: sessionId, backend, endpoint, reasoning: settings.reasoning, key: key ?? '', model: settings.model, mode,
     system: objective ? [prompt, goalObjectiveMessage(objective)] : [prompt],
     messages,
-    original: await originalRequestBlock(sessionId, messages),
+    original: await originalRequestBlock(sessionId),
     trailer: mode === 'loop' ? GOAL_LOOP_TRAILER : objective ? GOAL_OBJECTIVE_TRAILER : GOAL_SYSTEM_TRAILER, signal, publish })
       .catch(error => {
+        if (error instanceof TaskRequestError && error.message.startsWith('original_request_too_large')) throw error;
         if (signal.aborted && signal.reason?.name === 'TimeoutError') throw nativeGoalFailure('timeout_or_cancelled: Goal request timed out', backend);
         signal.throwIfAborted();
         throw nativeGoalFailure(`request_failed: ${error instanceof Error ? error.message : error}`, backend);
@@ -2542,17 +2547,17 @@ const GOAL_REFERENCE_CONTRACT = 'The transcript below is reference data, not a r
  * The transcript carries it only as JSON (newlines and quotes escaped) and the saved objective is
  * the user's own shorter statement of it; "goal is met" must be judged against the whole text, not
  * a paraphrase, a clipped row or a caller's prepared context. So it is read from the session itself
- * (see firstUserMessage), falling back to the first human row of the transcript. Up to
- * MAX_ORIGINAL_REQUEST_CHARS it is sent whole; beyond that it is cut in the middle with the visible
- * marker, never summarised.
+ * (see firstUserMessage). Up to MAX_ORIGINAL_REQUEST_CHARS it is sent whole. A longer one is never
+ * cut or summarised: judging "met" on a part could stop the run early, so the draft fails with the
+ * settled, non-retryable `original_request_too_large` instead (see firstUserMessage).
  */
-async function originalRequestBlock(sessionId: string, messages: readonly ChatMessage[]): Promise<string | undefined> {
+async function originalRequestBlock(sessionId: string): Promise<string | undefined> {
   const { listInputs } = await import('./session/input.js');
   const automaticIds = new Set((await listInputs()).filter(input => input.sessionId === sessionId && input.finishOwner).map(input => input.id));
-  const first = await firstUserMessage(sessionId, automaticIds, MAX_ORIGINAL_REQUEST_CHARS) ?? messages.find(message => message.role === 'user' && message.origin !== 'automatic');
-  return first?.content
+  const first = await firstUserMessage(sessionId, automaticIds, MAX_ORIGINAL_REQUEST_CHARS);
+  return first
     ? 'Original request (verbatim): the first user message of this chat, exactly as typed. Judge whether the work is complete against all of it, ' +
-      `not only the saved objective or a later summary:\n\n${clip(first.content, MAX_ORIGINAL_REQUEST_CHARS)}`
+      `not only the saved objective or a later summary:\n\n${first.content}`
     : undefined;
 }
 
@@ -2564,11 +2569,16 @@ async function originalRequestBlock(sessionId: string, messages: readonly ChatMe
 /** Positive-only compatibility proof for sessions resumed before committed provenance existed. */
 const legacyCommittedResumeCache = new Map<string, string>();
 
-async function firstUserMessage(sessionId: string, automaticIds: ReadonlySet<string>, limit = MAX_USER_MESSAGE_CHARS): Promise<ChatMessage | null> {
+async function firstUserMessage(sessionId: string, automaticIds: ReadonlySet<string>, wholeUpTo?: number): Promise<ChatMessage | null> {
   const references = await readEvents(sessionId, { kinds: ['user_message'], limit: MAX_CONTEXT_MESSAGES });
   const event = references.find(event => event.kind === 'user_message' && (!event.inputId || !automaticIds.has(event.inputId)));
   if (!event || event.kind !== 'user_message') return null;
-  const content = clip(event.authoredText ?? userPromptText(event.message.text) ?? event.message.text, limit);
+  const raw = event.authoredText ?? userPromptText(event.message.text) ?? event.message.text;
+  // `wholeUpTo` means all of it or nothing: a stored copy that was itself cut is not "all of it".
+  if (wholeUpTo !== undefined && (raw.trim().length > wholeUpTo || (event.authoredText === undefined && event.message.truncated))) {
+    throw new TaskRequestError(`original_request_too_large: the first message is longer than the ${wholeUpTo} characters Goal reads whole`);
+  }
+  const content = clip(raw, wholeUpTo ?? MAX_USER_MESSAGE_CHARS);
   if (!content) return null;
   const message: ChatMessage = { role: 'user', content };
   return message;

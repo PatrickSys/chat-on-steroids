@@ -640,7 +640,7 @@ describe('what leaves this machine', () => {
       source: 'extension', time: 1000, kind: 'user_message', authoredText: starter,
       message: { text: starter, chars: starter.length, truncated: false }
     });
-    goal.setGoalObjective(session.conversationId, 'paraphrased objective');
+    goal.setGoalObjective('c-goal-starter', 'paraphrased objective');
     await appendEvent(session.id, {
       source: 'extension', time: 2000, kind: 'assistant_message', final: true,
       message: { text: 'paraphrased objective prose', chars: 27, truncated: false }
@@ -2996,19 +2996,18 @@ describe('the original request reaches the helper verbatim', () => {
     expect(box.system.some(content => content.includes('Original request (verbatim)') && content.includes(starter))).toBe(true);
   });
 
-  it('cuts a very long starter visibly, keeping its start and its end', async () => {
-    const long = `START-MARKER ${'filler line\n'.repeat(8_000)} END-MARKER`;
+  it('refuses a starter over 60000 characters instead of judging on part of it, and does not retry', async () => {
+    const long = `START-MARKER ${'x'.repeat(60_000)} END-MARKER`;
     const sessionId = await chat('c-verbatim-long', long);
-    const box = capture();
+    const fetch = vi.fn(async () => decision('continue', 'must not be asked'));
+    globalThis.fetch = fetch as never;
     goal.startGoalDraft({ sessionId, conversationId: 'c-verbatim-long', turnId: 'g-verbatim-long' });
-    expect((await settled('c-verbatim-long')).stage).toBe('ready');
-    const block = box.system.find(content => content.includes('Original request (verbatim)'))!;
-    expect(block).toBeDefined();
-    expect(block.startsWith('Original request (verbatim')).toBe(true);
-    expect(block).toContain('START-MARKER');
-    expect(block).toContain('END-MARKER');
-    expect(block).toContain('[… cut …]');
-    expect(block.length).toBeLessThan(long.length);
+    const view = await settled('c-verbatim-long');
+    expect(view.stage).toBe('failed');
+    expect(view.error).toMatch(/^original_request_too_large/);
+    expect(view.retryable).toBe(false);
+    await expect(goal.draftFastFollowup(sessionId, undefined, undefined, undefined, 'goal')).rejects.toMatchObject({ message: expect.stringMatching(/^original_request_too_large/), retryable: false });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('sends a starter of up to 60000 characters whole, from the session, even when the caller prepared a summary', async () => {

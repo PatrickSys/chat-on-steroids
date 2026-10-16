@@ -2658,7 +2658,7 @@ describe('the loop that never stops', () => {
     await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId });
     return session.id;
   };
-  const mcpCall = (sessionId: string, conversationId: string, turnId: string, tool = 'read') => appendEvent(sessionId, {
+  const mcpCall = (sessionId: string, conversationId: string, turnId: string | undefined, tool = 'read') => appendEvent(sessionId, {
     source: 'mcp', time: Date.now(), kind: 'tool_call', turnId, call: {
       callId: `call-${tool}-${turnId}`, tool, attribution: 'request_id', requestId: `request-${tool}-${turnId}`, conversationId,
       attributionMethod: 'request_id', outcome: 'ok', durationMs: 1, args: { text: '{}', chars: 2, truncated: false },
@@ -2710,7 +2710,33 @@ describe('the loop that never stops', () => {
     const fetch = vi.fn(async () => decision('stop'));
     globalThis.fetch = fetch as never;
     await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    const stalled: any = (await readRecentEvents(sessionId, 50)).find((event: any) => event.progressId === 'loop-stalled:turn-no-mcp');
+    expect(stalled?.message?.text).toContain('the helper wrote no follow-up, so nothing was delivered');
     await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not reset or counted by a foreign or turnless tool call, nor redrafted on a foreign finish authority', async () => {
+    const conversationId = 'c-loop-no-mcp-foreign';
+    const sessionId = await heldNoToolTurn(conversationId);
+    const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
+    globalThis.fetch = fetch as never;
+    expect(await goal.draftFastFollowup(sessionId)).toBe('run tests and fix');
+    await mcpCall(sessionId, 'other-conversation', 'turn-no-mcp');
+    await mcpCall(sessionId, conversationId, undefined);
+    await mcpCall(sessionId, conversationId, 'older-turn');
+    expect((await getSession(sessionId))?.finishTurn?.noToolRedraftAt).toEqual(expect.any(Number));
+    await expect(goal.draftFastFollowup(sessionId)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const stalled: any = (await readRecentEvents(sessionId, 50)).find((event: any) => event.progressId === 'loop-stalled:turn-no-mcp');
+    expect(stalled?.message?.text).toContain('One recovery attempt was used and no tool call followed');
+
+    // A finish authority that names another chat is not a held turn: no redraft, same as a completed one.
+    const foreign = await heldNoToolTurn('c-loop-no-mcp-foreign-finish', 'turn-foreign');
+    const { recordProgress } = await import('../src/main/session/recorder.js');
+    await recordProgress(foreign, 'foreign-finish', 'foreign notice', undefined, 'turn-foreign', { state: 'notified', conversationId: 'other-conversation' });
+    expect((await getSession(foreign))?.finishTurn?.conversationId).toBe('other-conversation');
+    expect(await goal.draftFastFollowup(foreign)).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 

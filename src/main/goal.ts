@@ -2045,10 +2045,10 @@ async function run(draft: GoalDraft): Promise<void> {
  * then continue — as a Goal.
  */
 /** The one visible, non-retryable end of a no-tool Loop turn: a progress row plus a typed error, never a silent null. */
-async function loopStalled(sessionId: string, conversationId: string, turnId: string): Promise<TaskRequestError> {
+async function loopStalled(sessionId: string, conversationId: string, turnId: string, answered: boolean): Promise<TaskRequestError> {
   logWarn(`goal: loop stalled for ${conversationId}; the turn after one redraft made no tool call`);
   const { recordProgress } = await import('./session/recorder.js');
-  await recordProgress(sessionId, `loop-stalled:${turnId}`, 'Stalled: this Loop turn made no tool call, even after one follow-up. Automatic continuation is paused; switch Loop off and on to try again.',
+  await recordProgress(sessionId, `loop-stalled:${turnId}`, `Stalled: this Loop turn made no tool call. One recovery attempt was used${answered ? ' and no tool call followed' : ', but the helper wrote no follow-up, so nothing was delivered'}. Automatic continuation is paused; switch Loop off and on to try again.`,
     undefined, turnId);
   return new TaskRequestError('loop_stalled', false);
 }
@@ -2070,11 +2070,12 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
     if (!source) return null;
     // Only the exact held turn may be redrafted without MCP proof; a completed or foreign turn keeps its refusal.
     const finish = session.finishTurn;
-    const held = session.activeTurnId === source && finish?.turnId === source && !finish.released && getConfig().ui.finishTool === true;
+    const held = session.activeTurnId === source && finish?.turnId === source && finish.conversationId === session.conversationId && !finish.released &&
+      getConfig().ui.finishTool === true;
     // The one redraft is a durable receipt on the held turn (reducer in the session store), spent
     // until a real tool call or a Loop Off/On; a finish call alone is not tool work.
     if (held && finish.noToolRedraftAt !== undefined && finish.noToolRedraftAt >= (goalSwitches.get(session.conversationId)?.at ?? 0)) {
-      throw await loopStalled(sessionId, session.conversationId, source);
+      throw await loopStalled(sessionId, session.conversationId, source, true);
     }
     if (!await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) {
       if (!held) return null;
@@ -2103,12 +2104,12 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
   if (redraftTurn && (decision.action === 'continue' || decision.action === 'stop')) {
     // Spent once the helper has answered (continue or stop); a transport failure retries without spending it.
     const { recordProgress } = await import('./session/recorder.js');
-    if (!await recordProgress(sessionId, `loop-redraft:${redraftTurn}:${Date.now()}`, 'This Loop turn made no tool call; one follow-up was drafted. A turn that again makes none stops Loop.',
+    if (!await recordProgress(sessionId, `loop-redraft:${redraftTurn}:${Date.now()}`, 'This Loop turn made no tool call; one recovery attempt was used. A turn that again makes none stops Loop.',
       undefined, redraftTurn, { state: 'redraft', conversationId: session.conversationId })) throw new Error('Loop redraft could not be recorded; no follow-up was sent');
   }
   if (decision.action === 'stop') {
     // The one no-tool redraft is a single helper call: a stop there ends the turn visibly, with no re-asking.
-    if (mode === 'loop') throw redraftTurn ? await loopStalled(sessionId, session.conversationId, redraftTurn) : new Error('loop_stop_refused');
+    if (mode === 'loop') throw redraftTurn ? await loopStalled(sessionId, session.conversationId, redraftTurn, false) : new Error('loop_stop_refused');
     return null;
   }
   if (decision.action !== 'continue') throw nativeGoalFailure('error' in decision ? decision.error : 'Goal did not return a usable follow-up', backend,

@@ -1159,7 +1159,7 @@ function applyToSummary(summary: SessionSummary, event: SessionEvent): void {
   }
   // The no-tool Loop redraft stays spent until a real, exactly attributed tool call (not the finish tool itself).
   if (event.kind === 'tool_call' && event.source === 'mcp' && summary.finishTurn?.noToolRedraftAt !== undefined &&
-      (!event.turnId || event.turnId === summary.finishTurn.turnId) && event.call.attribution === 'request_id' &&
+      event.turnId === summary.finishTurn.turnId && event.call.attribution === 'request_id' &&
       event.call.conversationId === summary.conversationId && !['keep_astra_on_forever', 'session_finish'].includes(event.call.tool)) {
     const { noToolRedraftAt: _spent, ...rest } = summary.finishTurn;
     summary.finishTurn = rest;

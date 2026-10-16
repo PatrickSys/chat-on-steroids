@@ -207,6 +207,24 @@ describe('session finish turn identity', () => {
     await announceSessionFinish(sessionId, 'Repeated finish');
     expect(hooks.followup).toHaveBeenCalledOnce();
   });
+  it('holds the finish turn and notifies on helper stop when finishHoldOnStop is opted in', async () => {
+    await saveConfig({
+      ...defaultConfig(),
+      ui: { ...defaultConfig().ui, finishTool: true, finishAction: 'goal', finishHoldOnStop: true } as never,
+      goal: { ...defaultConfig().goal, enabled: true, includeToolCalls: true }
+    });
+    hooks.hasInput = false;
+    hooks.followup.mockResolvedValueOnce(null);
+    await setGoalSwitchNow(hooks.caller.conversationId, 'goal', true);
+    expect(await announceSessionFinish(sessionId, 'Requested work is complete')).toContain('HELD:');
+    expect(hooks.followup).toHaveBeenCalledOnce();
+    expect(hooks.enqueue).not.toHaveBeenCalled();
+    expect((await getSession(sessionId))?.finishTurn?.released).toBe(false);
+    expect((await getSession(sessionId))?.activeTurnId).toBe('turn-one');
+    expect(notify).toHaveBeenCalledOnce();
+    const events = await readRecentEvents(sessionId, 10);
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ reason: expect.stringMatching(/helper[-_]stop|unverified/i) })]));
+  });
   it.each(['goal', 'loop'] as const)('revokes an in-flight %s decision across a mode switch and switch back', async mode => {
     await setGoalSwitchNow(hooks.caller.conversationId, mode, true);
     let complete!: (text: string) => void;

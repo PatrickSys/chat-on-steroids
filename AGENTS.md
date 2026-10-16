@@ -2779,7 +2779,9 @@ Both use the same native Stop/idle helper, then send on that document. There is 
 reload after Stop**. Undelivered Continue, queued input and Goal/Loop decisions share one
 pickup projection and the bounded 2/5/10-minute reload schedule (three reloads total). The
 attempt count and next deadline are stored with the exact Goal reply or queued input, so an app
-restart cannot reset the limit. After the third uncollected reload, recovery stops and the composer
+restart cannot reset the limit. The owner also retains an attempt when Chrome positively reports no action (for example, navigation
+or new progress at the final check): a failed handout returns to the same saved pickup schedule,
+never to an immediate retry of the spent attempt. After the third attempt, the composer
 shows a persistent stop status while the original obligation remains saved. A queue item can still
 be sent manually; reactivating the same Goal reply does not refund its attempts. The twelve-hour source
 lifetime remains a separate retirement bound. Native-busy polls do not postpone that schedule. A silence episode retiring

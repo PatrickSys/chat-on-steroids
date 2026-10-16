@@ -210,7 +210,7 @@ describe('session finish turn identity', () => {
   it('holds the finish turn and notifies on helper stop when finishHoldOnStop is opted in', async () => {
     await saveConfig({
       ...defaultConfig(),
-      ui: { ...defaultConfig().ui, finishTool: true, finishAction: 'goal', finishHoldOnStop: true } as never,
+      ui: { ...defaultConfig().ui, finishTool: true, finishAction: 'goal', finishHoldOnStop: true },
       goal: { ...defaultConfig().goal, enabled: true, includeToolCalls: true }
     });
     hooks.hasInput = false;

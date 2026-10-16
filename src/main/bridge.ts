@@ -9967,7 +9967,11 @@ async function failRepairAttempt(
     if (repairsInFlight.get(conversationId) !== repair) return;
     if (repair.reason === 'assistant-error' && turnRepairSpent.get(conversationId)?.token === token)
       turnRepairSpent.delete(conversationId);
-    if (repair.reason === 'unattributed') repair.state = 'done';
+    // Goal/queue pickup attempts were reserved in their durable owner before this
+    // repair was queued. A known no-action failure finishes that attempt too: the
+    // next action belongs to its persisted deadline and remaining budget. Requeueing
+    // this handout here bypassed both and could spin on a navigating/working page.
+    if (repair.reason === 'unattributed' || repair.reason === 'goal') repair.state = 'done';
     else {
       repair.state = 'queued';
       repair.claimed = false;

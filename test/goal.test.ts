@@ -2645,6 +2645,8 @@ describe('the loop that never stops', () => {
 
   it('attempts bounded helper redraft when Loop turn has no recorded MCP work', async () => {
     await loopMode();
+    const config = (await import('../src/main/config.js')).getConfig();
+    await saveConfig({ ...config, ui: { ...config.ui, finishTool: true } });
     const conversationId = 'c-loop-no-mcp-redraft';
     const session = await createSession({ conversationId, title: 'loop no mcp' });
     await goal.setGoalSwitchNow(conversationId, 'loop', true);
@@ -2653,17 +2655,38 @@ describe('the loop that never stops', () => {
       message: { text: 'diagnose the test suite', chars: 24, truncated: false }
     });
     await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId: 'turn-no-mcp' });
-    await appendEvent(session.id, {
-      source: 'extension', time: 1200, kind: 'assistant_message', final: true,
-      message: { text: 'completed with no tools', chars: 23, truncated: false }
-    });
-    await appendEvent(session.id, { source: 'extension', time: 1300, kind: 'turn_end', turnId: 'turn-no-mcp', outcome: 'completed' });
     const fetch = vi.fn(async () => decision('continue', 'run tests and fix'));
     globalThis.fetch = fetch as never;
 
     const followup = await goal.draftFastFollowup(session.id);
 
     expect(followup).toBe('run tests and fix');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await expect(goal.draftFastFollowup(session.id)).rejects.toThrow('loop_stalled');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const events = await readRecentEvents(session.id, 50);
+    const stalled = events.find((event: any) => event.kind === 'progress' && event.progressId === 'loop-stalled:turn-no-mcp');
+    expect(stalled).toBeDefined();
+    expect(stalled?.message?.text).toContain('Stalled');
+  });
+
+  it('rejects with loop_stalled on helper stop during active hold with no MCP work', async () => {
+    await loopMode();
+    const config = (await import('../src/main/config.js')).getConfig();
+    await saveConfig({ ...config, ui: { ...config.ui, finishTool: true } });
+    const conversationId = 'c-loop-no-mcp-stop';
+    const session = await createSession({ conversationId, title: 'loop no mcp stop' });
+    await goal.setGoalSwitchNow(conversationId, 'loop', true);
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message',
+      message: { text: 'diagnose the test suite', chars: 24, truncated: false }
+    });
+    await appendEvent(session.id, { source: 'extension', time: 1100, kind: 'turn_start', turnId: 'turn-no-mcp-stop' });
+    const fetch = vi.fn(async () => decision('stop'));
+    globalThis.fetch = fetch as never;
+
+    await expect(goal.draftFastFollowup(session.id)).rejects.toThrow('loop_stalled');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

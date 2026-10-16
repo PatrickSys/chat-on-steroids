@@ -631,6 +631,37 @@ describe('what leaves this machine', () => {
     expect(messages.reduce((sum, message) => sum + message.content.length, 0)).toBeLessThanOrEqual(120_000);
   });
 
+  it('preserves the original first user starter verbatim in the Goal finish system prompt when context is clipped', async () => {
+    const session = await createSession({ title: 'goal starter', conversationId: 'c-goal-starter' });
+    const clause = 'REQUIRED_CLAUSE_MIDDLE_60K';
+    const pad = 'x'.repeat(29_987);
+    const starter = `${pad}${clause}${pad}`;
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message', authoredText: starter,
+      message: { text: starter, chars: starter.length, truncated: false }
+    });
+    goal.setGoalObjective(session.conversationId, 'paraphrased objective');
+    await appendEvent(session.id, {
+      source: 'extension', time: 2000, kind: 'assistant_message', final: true,
+      message: { text: 'paraphrased objective prose', chars: 27, truncated: false }
+    });
+    await appendEvent(session.id, {
+      source: 'extension', time: 3000, kind: 'user_message',
+      message: { text: 'paraphrased objective follow-up', chars: 32, truncated: false }
+    });
+    let captured: Array<{ role: string; content: string }> = [];
+    globalThis.fetch = vi.fn(async (_url: unknown, init: RequestInit) => {
+      captured = (JSON.parse(String(init.body)) as { messages: Array<{ role: string; content: string }> }).messages;
+      return decision('continue', 'canned reply');
+    }) as never;
+    const preparedMessages = [{ role: 'user' as const, content: 'summarized tail' }];
+    const reply = await goal.draftFastFollowup(session.id, undefined, preparedMessages, undefined, 'goal');
+    expect(reply).toBe('canned reply');
+    const system = captured.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+    expect(system).toContain(starter);
+    expect(system).toContain(clause);
+  });
+
   it('asks for a reasoning effort only when one was chosen', async () => {
     await saveConfig({
       ...defaultConfig(),
@@ -2666,9 +2697,10 @@ describe('the loop that never stops', () => {
     await expect(goal.draftFastFollowup(session.id)).rejects.toThrow('loop_stalled');
     expect(fetch).toHaveBeenCalledTimes(1);
     const events = await readRecentEvents(session.id, 50);
-    const stalled = events.find((event: any) => event.kind === 'progress' && event.progressId === 'loop-stalled:turn-no-mcp');
+    const stalled = events.find(event => event.kind === 'progress' && event.progressId === 'loop-stalled:turn-no-mcp');
     expect(stalled).toBeDefined();
-    expect(stalled?.message?.text).toContain('Stalled');
+    expect(stalled?.kind).toBe('progress');
+    if (stalled?.kind === 'progress') expect(stalled.message.text).toContain('Stalled');
   });
 
   it('rejects with loop_stalled on helper stop during active hold with no MCP work', async () => {

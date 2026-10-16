@@ -631,6 +631,37 @@ describe('what leaves this machine', () => {
     expect(messages.reduce((sum, message) => sum + message.content.length, 0)).toBeLessThanOrEqual(120_000);
   });
 
+  it('preserves the original first user starter verbatim in the Goal finish system prompt when context is clipped', async () => {
+    const session = await createSession({ title: 'goal starter', conversationId: 'c-goal-starter' });
+    const clause = 'REQUIRED_CLAUSE_MIDDLE_60K';
+    const pad = 'x'.repeat(29_987);
+    const starter = `${pad}${clause}${pad}`;
+    await appendEvent(session.id, {
+      source: 'extension', time: 1000, kind: 'user_message', authoredText: starter,
+      message: { text: starter, chars: starter.length, truncated: false }
+    });
+    goal.setGoalObjective(session.conversationId, 'paraphrased objective');
+    await appendEvent(session.id, {
+      source: 'extension', time: 2000, kind: 'assistant_message', final: true,
+      message: { text: 'paraphrased objective prose', chars: 27, truncated: false }
+    });
+    await appendEvent(session.id, {
+      source: 'extension', time: 3000, kind: 'user_message',
+      message: { text: 'paraphrased objective follow-up', chars: 32, truncated: false }
+    });
+    let captured: Array<{ role: string; content: string }> = [];
+    globalThis.fetch = vi.fn(async (_url: unknown, init: RequestInit) => {
+      captured = (JSON.parse(String(init.body)) as { messages: Array<{ role: string; content: string }> }).messages;
+      return decision('continue', 'canned reply');
+    }) as never;
+    const preparedMessages = [{ role: 'user' as const, content: 'summarized tail' }];
+    const reply = await goal.draftFastFollowup(session.id, undefined, preparedMessages, undefined, 'goal');
+    expect(reply).toBe('canned reply');
+    const system = captured.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+    expect(system).toContain(starter);
+    expect(system).toContain(clause);
+  });
+
   it('asks for a reasoning effort only when one was chosen', async () => {
     await saveConfig({
       ...defaultConfig(),

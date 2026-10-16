@@ -8386,6 +8386,20 @@ describe('unattributed activity recovery', () => {
   /** The chat a pass was told to repair. */
   const chatOf = (repair: { conversationId: string } | null): string | null => repair?.conversationId ?? null;
 
+  it('keeps a diagnostic stall notice out of transport-error recovery', async () => {
+    await pair();
+    await events(OTHER, [{ kind: 'user_message', time: Date.now(), messageId: 'quiet-question', text: 'Work on this task.' },
+      openTurn('quiet-turn')]);
+    await events(OTHER, [{ kind: 'chat_error', time: Date.now(), turnId: 'quiet-turn',
+      text: 'No visible progress for ten minutes. The app could not confirm that this turn finished.', recoverable: false }]);
+    const session = (await findSessionByConversation(OTHER))!;
+    expect(await readEvents(session.id, { kinds: ['chat_error'] })).toEqual([
+      expect.objectContaining({ turnId: 'quiet-turn', recoverable: false })
+    ]);
+    expect(await maintenance()).toBeNull();
+    expect((await getSession(session.id))?.activeTurnId).toBe('quiet-turn');
+  });
+
   it('H2 records the machine reason and immediately offers the existing assistant-error episode', async () => {
     await pair();
     await events(OTHER, [{ kind: 'user_message', time: Date.now(), messageId: 'h2-question', text: 'Trabaja en esta tarea.' }, openTurn('h2-turn')]);

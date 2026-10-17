@@ -3665,6 +3665,9 @@ exactly attributed local MCP call in the source turn, including ordinary complet
 finish follow-ups. Native page tools, another turn's calls and unattributed work do not qualify.
 The proof is existence in the exact source turn, not a requirement that its call be the latest
 stored row. Late attribution backfill without a turn must not erase earlier exact proof.
+One durable no-tool recovery is allowed for an exact completed native final. Its receipt does not
+authorize stalling until that exact redraft turn has its own latest completed lifecycle boundary;
+interim prose, native-busy requests and older or foreign turn ends cannot spend it.
 Explicit user activation may proceed without that proof after the existing idle gate. Only the
 activation setter records that exemption in the existing reply ledger; browser parameters or
 reply-ID prefixes cannot grant it. Recheck restored automatic debt, provider start and delivery.

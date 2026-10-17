@@ -10,7 +10,7 @@ import { waitingForSubAgents } from '../agents.js';
 import { draftFastFollowup, conversationMessages, automaticFinishEnabled, goalDrivingMode, goalObjectiveFor, goalProgressFor, onGoalChange } from '../goal.js';
 import { hasEligibleToolInput, finishNeedsBrowserInput, onInputChange, listInputs, enqueueInput } from './input.js';
 
-import { logInfo, logWarn } from '../logger.js';
+import { logWarn } from '../logger.js';
 import { goalErrorMessage } from '../../shared/goal-errors.js';
 import { retryTaskRequest } from '../task-request.js';
 
@@ -94,7 +94,6 @@ async function prepareNotice(sessionId: string, summary: string, userRequested =
       await recordProgress(sessionId, noticeId, `Astra is wrapping up: ${description}\n${notification}`, anchor, turnId);
     }
     let result = `${notification} ${REMAINING}`;
-    let unverifiedStop = false;
     if (!userRequested && !automatic) return result;
     // The chat's own workers report back into it. Drafting now would take the decision from a
     // context that is about to change and then type the instruction into a chat that is still
@@ -177,17 +176,6 @@ async function prepareNotice(sessionId: string, summary: string, userRequested =
             { turnId, periodic: false, mode, ...(userRequested ? { userRequested: true } : {}) });
           result = `${notification} An automatic Goal instruction is queued once. ${REMAINING}`;
         }
-      } else if (mode === 'goal' && settings.finishHoldOnStop === true) {
-        // Opt-in: the helper's "goal met" is a cheap model's opinion, not verified completion.
-        // Keep the hold, say so in the transcript and tell the person, instead of ending the run silently.
-        unverifiedStop = true;
-        logInfo(`finish: ${draft.model} says the goal is met in ${session.conversationId}; unverified, finish hold kept`);
-        notification = 'Desktop notification is unavailable.';
-        if (notify) {
-          try { notification = notify('Astra: Goal says done (unverified)', 'The Goal helper thinks the work is complete, but that was not verified. The turn is still held; check it or send the next instruction.', sessionId, turnId) === false ? 'The app is open; no desktop notification was shown.' : 'The user has been notified.'; }
-          catch { notification = 'The desktop notification could not be shown.'; }
-        }
-        result = `Goal helper says the goal is met, which is unverified. The finish hold was kept. ${notification} ${REMAINING}`;
       } else if (mode === 'goal') {
         await releaseSessionFinish(sessionId, turnId);
         result = 'Goal found no remaining requested work. The finish hold was released; ChatGPT may complete its answer.';
@@ -198,7 +186,7 @@ async function prepareNotice(sessionId: string, summary: string, userRequested =
       result = detail === 'loop_stalled' ? `Loop stalled. ${goalErrorMessage('loop_mcp_call_missing')} ${REMAINING}`
         : `${notification} Goal follow-up was not available: ${detail}. ${REMAINING}`;
     } finally { stopInput(); stopSession(); stopGoal(); }
-    await recordProgress(sessionId, progressId, result, anchor, turnId, undefined, unverifiedStop ? 'helper_stop_unverified' : undefined);
+    await recordProgress(sessionId, progressId, result, anchor, turnId);
     return result;
   })();
   // Notification-only holds are not pending automatic continuations.

@@ -166,8 +166,6 @@ export interface UiPrefs {
   finishTool?: boolean;
   planBackend?: 'chatgpt' | 'api';
   finishAction?: 'notify' | 'goal';
-  /** Opt-in. When the Goal helper says the goal is met, keep the finish hold and notify instead of releasing it unverified. Off by default. */
-  finishHoldOnStop?: boolean;
   finishLeadMinutes?: number;
   developerMode?: boolean;
   /** Rotating joke words instead of "Working" in a chat's status line. Off by default. */

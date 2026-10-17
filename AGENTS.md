@@ -1451,6 +1451,8 @@ happened, the page has not come back yet, or the work is no longer the current t
 assistant-error reload also logs whether the chat is still under the silence watch, since the
 automatic Continue after it only comes from that watch (#1086: a log that went quiet after the
 reload could not say which of these held).
+When a claimed `assistant-error`, `no-tab` or `compaction` action reports `changed` because its
+tab is navigating, the same episode waits the shared `BROWSER_RECOVERY_COOLDOWN_MS` before retrying.
 
 ChatGPT's own tool approval card ("Allow ChatGPT to use …?", root `data-codex-approval-surface`)
 holds a call before it is sent, so nothing reaches the app and only the user can answer it. The
@@ -2760,6 +2762,9 @@ Its switch controls ordinary chats; enabled Goal/Loop also uses the shared recov
 and workers retain their separate lifecycle. Silence intervention requires an exactly attributed
 local MCP call in the current source turn, including at refresh and restored-ticket admission.
 Observing a website chat, native searches and earlier-turn calls do not grant that permission.
+The page's ten-minute no-visible-progress notice is diagnostic (`recoverable: false`),
+not a transport failure. It grants no assistant-error reload; this shared silence owner
+still decides whether and when intervention is earned, including for a live Pro answer.
 An eligible turn's actual-work silence earns one initial reload:
 two minutes normally/unknown, ten for proven Pro, twenty for non-Pro Extra high/Max/Ultra;
 Thinking failed shortens Pro to five and Extra high/Max/Ultra to two.

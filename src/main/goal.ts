@@ -692,8 +692,6 @@ export async function acceptGoalReplyNow(input: {
     ? await loopTurnVerdict(input.sessionId, input.conversationId, input.silenceSourceTurnId ?? input.turnId) : 'work';
   const active = armed && (verdict === 'work' || verdict === 'recover');
   if (input.current && !input.current()) return;
-  // Do not freeze an interim stable message id before its exact active Loop turn completes.
-  if (verdict === 'waiting') return;
   // The recovery attempt was already spent and this turn again recorded no tool call: say so once, never silently.
   if (verdict === 'stalled') await loopStalled(input.sessionId, input.conversationId,
     await goalReplySourceTurn(input.sessionId, input.silenceSourceTurnId ?? input.turnId) ?? input.turnId, true);
@@ -767,8 +765,7 @@ export async function automaticLoopHasMcpWork(sessionId: string, conversationId:
  * none (a plain Thinking chat never reaches the finish hold) gets ONE recovery attempt: the durable
  * `redraft` receipt on that turn's finishTurn. The next such turn finds it spent and stalls.
  */
-type LoopTurnVerdict = 'work' | 'recover' | 'stalled' | 'waiting' | 'none';
-async function loopTurnVerdict(sessionId: string, conversationId: string, turnId: string): Promise<LoopTurnVerdict> {
+async function loopTurnVerdict(sessionId: string, conversationId: string, turnId: string): Promise<'work' | 'recover' | 'stalled' | 'none'> {
   if (await automaticLoopHasMcpWork(sessionId, conversationId, turnId)) return 'work';
   const source = await goalReplySourceTurn(sessionId, turnId);
   const session = await getSession(sessionId);
@@ -784,14 +781,13 @@ async function loopTurnVerdict(sessionId: string, conversationId: string, turnId
   // A provider final can be observed while its generation is still active; only the latest exact boundary grants completion.
   const latestSourceBoundary = (await readRecentEvents(sessionId, 256, { kinds: ['turn_start', 'turn_end'] }))
     .filter(event => event.turnId === source).sort((left, right) => left.seq - right.seq).at(-1);
-  if (latestSourceBoundary?.kind === 'turn_start') return 'waiting';
   if (latestSourceBoundary?.kind !== 'turn_end' || latestSourceBoundary.outcome !== 'completed') return 'none';
   if (!await readCompletedFinal(sessionId, conversationId, source)) return 'none';
   return spent ? 'stalled' : 'recover';
 }
 
 /** Older restored automatic debt has no exemption; URL/reply-id prefixes grant none. */
-async function loopReplyVerdict(sessionId: string, conversationId: string, turnId: string): Promise<LoopTurnVerdict> {
+async function loopReplyVerdict(sessionId: string, conversationId: string, turnId: string): Promise<'work' | 'recover' | 'stalled' | 'none'> {
   if (goalSwitchFor(conversationId).mode !== 'loop') return 'work';
   const reply = goalReplies.get(conversationId);
   if (reply?.sessionId === sessionId && reply.turnId === turnId && reply.state === 'pending' && reply.explicitActivation) return 'work';

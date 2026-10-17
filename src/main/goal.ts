@@ -778,6 +778,10 @@ async function loopTurnVerdict(sessionId: string, conversationId: string, turnId
   // The receipt on this very turn is the proof that its recovery draft was owed: it stays claimable and deliverable
   // (a typed reply is itself a newer event, so the final cannot be re-read once it is sent).
   if (spent && finish.noToolRedraftTurn === source) return 'recover';
+  // A provider final can be observed while its generation is still active; only the latest exact boundary grants completion.
+  const latestSourceBoundary = (await readRecentEvents(sessionId, 256, { kinds: ['turn_start', 'turn_end'] }))
+    .filter(event => event.turnId === source).sort((left, right) => left.seq - right.seq).at(-1);
+  if (latestSourceBoundary?.kind !== 'turn_end' || latestSourceBoundary.outcome !== 'completed') return 'none';
   if (!await readCompletedFinal(sessionId, conversationId, source)) return 'none';
   return spent ? 'stalled' : 'recover';
 }

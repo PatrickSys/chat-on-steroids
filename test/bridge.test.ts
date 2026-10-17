@@ -12857,6 +12857,49 @@ describe('unattributed activity recovery', () => {
     } finally { globalThis.fetch = realFetch; resetGoalStateForTests(); await setSecret('openRouterApiKey', ''); await saveConfig(previous); }
   });
 
+  it.each([false, true])('waits for the exact Loop redraft turn to finish before spending its no-tool completion authority (olderCompletion=%s)', async olderCompletion => {
+    const chat = olderCompletion ? 'c9494949-1111-2222-3333-444444444446' : 'c9494949-1111-2222-3333-444444444445';
+    const goal = await import('../src/main/goal.js');
+    const { readRecentEvents } = await import('../src/main/session/store.js');
+    const previous = getConfig();
+    await saveConfig({ ...previous, goal: { ...previous.goal, enabled: true, mode: 'loop', backend: 'api', loopBackend: 'api', model: 'deepseek/deepseek-v4-flash' } });
+    await setSecret('openRouterApiKey', 'sk-or-loop-proof-test');
+    const realFetch = globalThis.fetch;
+    const helper = vi.fn(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ action: 'continue', reply: 'run the tests and fix what fails' }) } }] }));
+    globalThis.fetch = helper as never;
+    const stalledRows = async (sessionId: string, turnId: string) => (await readRecentEvents(sessionId, 80)).filter(event =>
+      event.kind === 'progress' && event.progressId === `loop-stalled:${turnId}`);
+    try {
+      await pair();
+      await request('POST', '/settings', { body: { conversationId: chat, loop: true } });
+      await events(chat, [{ kind: 'model_selection', model: 'GPT-5.6 Sol', reasoningEffort: 'high', time: Date.now() },
+        { kind: 'user_message', time: Date.now(), text: 'diagnose the test suite', messageId: 'q-loop-redraft' }]);
+      await events(chat, [openTurn('loop-source'), { kind: 'assistant_message', turnId: 'loop-source', messageId: 'loop-source-final',
+        time: Date.now(), text: 'I cannot access the MCP tools.', final: true, state: 'final', activeNow: true, goalEligible: true }, endTurn('loop-source', 'completed')]);
+      expect(goal.goalPendingReplyFor(chat)).toMatchObject({ turnId: 'loop-source' });
+      const recovery = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-source', clientId: 'page' } });
+      expect(recovery.status).toBe(200);
+      await vi.waitFor(async () => expect((await request('GET', `/activity?conversationId=${chat}&goalClient=page`)).body.goal.draft)
+        .toMatchObject({ stage: 'ready', turnId: 'loop-source' }), { timeout: 10_000 });
+      const draft = (await request('GET', `/activity?conversationId=${chat}&goalClient=page`)).body.goal.draft;
+      const sessionId = goal.snapshotGoalReplies().replies.find(row => row.conversationId === chat)!.sessionId;
+      await events(chat, [{ kind: 'user_message', time: Date.now(), text: draft.reply, messageId: 'q-loop-redraft-reply' },
+        ...(olderCompletion ? [endTurn('older-completed-turn', 'completed')] : []), openTurn('loop-redraft-turn'),
+        { kind: 'assistant_message', turnId: 'loop-redraft-turn', messageId: 'loop-redraft-interim', providerMessageId: 'provider-loop-redraft-interim',
+          time: Date.now(), text: 'I am checking the tests.', final: true, state: 'final', activeNow: true, goalEligible: true }]);
+
+      const interim = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-redraft-turn', clientId: 'page', nativeBusy: true } });
+      expect(interim.status).toBe(409);
+      expect(interim.body.error).toBe('goal_final_not_confirmed');
+      expect(await stalledRows(sessionId, 'loop-redraft-turn')).toHaveLength(0);
+      expect(helper).toHaveBeenCalledTimes(1);
+
+      await events(chat, [{ kind: 'assistant_message', turnId: 'loop-redraft-turn', messageId: 'loop-redraft-final',
+        time: Date.now(), text: 'I cannot use the MCP tools.', final: true, state: 'final', activeNow: true, goalEligible: true }, endTurn('loop-redraft-turn', 'completed')]);
+      expect(await stalledRows(sessionId, 'loop-redraft-turn')).toHaveLength(1);
+      expect(helper).toHaveBeenCalledTimes(1);
+    } finally { globalThis.fetch = realFetch; resetGoalStateForTests(); await setSecret('openRouterApiKey', ''); await saveConfig(previous); }
+  });
   it('leaves a silent plain chat where it fell when tab recovery is off', async () => {
     const previous = getConfig();
     await saveConfig({

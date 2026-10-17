@@ -12857,8 +12857,11 @@ describe('unattributed activity recovery', () => {
     } finally { globalThis.fetch = realFetch; resetGoalStateForTests(); await setSecret('openRouterApiKey', ''); await saveConfig(previous); }
   });
 
-  it.each([false, true])('waits for the exact Loop redraft turn to finish before spending its no-tool completion authority (olderCompletion=%s)', async olderCompletion => {
-    const chat = olderCompletion ? 'c9494949-1111-2222-3333-444444444446' : 'c9494949-1111-2222-3333-444444444445';
+  it.each([{ name: 'fresh active redraft', olderCompletion: false, sameStableMessageId: false },
+    { name: 'redraft after older completed turn', olderCompletion: true, sameStableMessageId: false },
+    { name: 'stable message id reused through completion', olderCompletion: false, sameStableMessageId: true }])(
+    'waits for the exact Loop redraft turn to finish before spending its no-tool completion authority ($name)', async ({ olderCompletion, sameStableMessageId }) => {
+    const chat = olderCompletion ? 'c9494949-1111-2222-3333-444444444446' : sameStableMessageId ? 'c9494949-1111-2222-3333-444444444447' : 'c9494949-1111-2222-3333-444444444445';
     const goal = await import('../src/main/goal.js');
     const { readRecentEvents } = await import('../src/main/session/store.js');
     const previous = getConfig();
@@ -12885,7 +12888,7 @@ describe('unattributed activity recovery', () => {
       const sessionId = goal.snapshotGoalReplies().replies.find(row => row.conversationId === chat)!.sessionId;
       await events(chat, [{ kind: 'user_message', time: Date.now(), text: draft.reply, messageId: 'q-loop-redraft-reply' },
         ...(olderCompletion ? [endTurn('older-completed-turn', 'completed')] : []), openTurn('loop-redraft-turn'),
-        { kind: 'assistant_message', turnId: 'loop-redraft-turn', messageId: 'loop-redraft-interim', providerMessageId: 'provider-loop-redraft-interim',
+        { kind: 'assistant_message', turnId: 'loop-redraft-turn', messageId: sameStableMessageId ? 'loop-redraft-stable' : 'loop-redraft-interim', providerMessageId: sameStableMessageId ? 'provider-loop-redraft-stable' : 'provider-loop-redraft-interim',
           time: Date.now(), text: 'I am checking the tests.', final: true, state: 'final', activeNow: true, goalEligible: true }]);
 
       const interim = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-redraft-turn', clientId: 'page', nativeBusy: true } });
@@ -12894,7 +12897,7 @@ describe('unattributed activity recovery', () => {
       expect(await stalledRows(sessionId, 'loop-redraft-turn')).toHaveLength(0);
       expect(helper).toHaveBeenCalledTimes(1);
 
-      await events(chat, [{ kind: 'assistant_message', turnId: 'loop-redraft-turn', messageId: 'loop-redraft-final',
+      await events(chat, [{ kind: 'assistant_message', turnId: 'loop-redraft-turn', messageId: sameStableMessageId ? 'loop-redraft-stable' : 'loop-redraft-final', providerMessageId: sameStableMessageId ? 'provider-loop-redraft-stable' : undefined,
         time: Date.now(), text: 'I cannot use the MCP tools.', final: true, state: 'final', activeNow: true, goalEligible: true }, endTurn('loop-redraft-turn', 'completed')]);
       expect(await stalledRows(sessionId, 'loop-redraft-turn')).toHaveLength(1);
       expect(helper).toHaveBeenCalledTimes(1);

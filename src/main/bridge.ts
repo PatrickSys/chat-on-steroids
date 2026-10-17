@@ -9975,6 +9975,12 @@ async function failRepairAttempt(
     if (repairsInFlight.get(conversationId) !== repair) return;
     if (repair.reason === 'assistant-error' && turnRepairSpent.get(conversationId)?.token === token)
       turnRepairSpent.delete(conversationId);
+    if (why === 'changed' && changeDetail === 'navigating' &&
+        (repair.reason === 'assistant-error' || repair.reason === 'no-tab' || repair.reason === 'compaction')) {
+      // A live document transition is transient. Keep the same repair episode and retry it
+      // when the ordinary browser sweep next sees the chat after the shared recovery cooldown.
+      repair.notBefore = Math.max(repair.notBefore, Date.now() + BROWSER_RECOVERY_COOLDOWN_MS);
+    }
     if (repair.reason === 'unattributed') repair.state = 'done';
     else {
       repair.state = 'queued';

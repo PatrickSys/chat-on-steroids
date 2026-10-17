@@ -59,7 +59,7 @@ import { goalHelperPromptLimit, noteGoalHelperUnanswered, resetGoalHelperSizeFor
 export { GOAL_HELPER_SIZE_STATE, restoreGoalHelperSize } from './goal-helper-size.js';
 import { logInfo, logWarn } from './logger.js';
 import { getSecret } from './secrets.js';
-import { findSessionByConversation, getSession, readEvents, readHandoff, readRecentEvents, turnHasMcpCall } from './session/store.js';
+import { findSessionByConversation, getSession, readCompletedFinal, readEvents, readHandoff, readRecentEvents, turnHasMcpCall } from './session/store.js';
 import { foldProgress } from '../shared/session.js';
 import { modelFacingText } from '../shared/content-reference.js';
 import { supportsFinishAutomation } from '../shared/finish.js';
@@ -175,7 +175,7 @@ const REQUEST_TIMEOUT_MS = 180_000;
  * belongs to the page's Goal loop, which is the only place that can tell whether the turn is
  * still the one being answered. This is what that loop reads, published as `retryable`.
  */
-const SETTLED_FAILURE = /^(?:auth_rejected|out_of_credit|unknown_model|no_api_key|no_conversation|no_objective|invalid_provider|goal_marker_missing|original_request_too_large|goal_browser_cancelled|goal_browser_send_unconfirmed|goal_browser_send_failed|goal_helper_stop_unverified)(?:$|:)/;
+const SETTLED_FAILURE = /^(?:auth_rejected|out_of_credit|unknown_model|no_api_key|no_conversation|no_objective|invalid_provider|goal_marker_missing|original_request_too_large|goal_browser_cancelled|goal_browser_send_unconfirmed|goal_browser_send_failed|goal_helper_stop_unverified|loop_mcp_call_missing)(?:$|:)/;
 
 /** One failure classification shared by ordinary drafts and the conversation-less opening request. */
 function retryableGoalFailure(error: string): boolean {
@@ -683,14 +683,18 @@ export async function acceptGoalReplyNow(input: {
   );
   const before = current ? { ...current } : null;
   const bounded = snapshotGoalReplies().replies;
-  const active =
+  const armed =
     !input.handledOnly && !input.blocked &&
     getConfig().sessions.record &&
     goalArmedFor(input.conversationId) &&
-    await goalKeyPresent(goalSwitchFor(input.conversationId).mode) &&
-    (goalSwitchFor(input.conversationId).mode !== 'loop' ||
-      await automaticLoopHasMcpWork(input.sessionId, input.conversationId, input.silenceSourceTurnId ?? input.turnId));
+    await goalKeyPresent(goalSwitchFor(input.conversationId).mode);
+  const verdict = armed && goalSwitchFor(input.conversationId).mode === 'loop'
+    ? await loopTurnVerdict(input.sessionId, input.conversationId, input.silenceSourceTurnId ?? input.turnId) : 'work';
+  const active = armed && (verdict === 'work' || verdict === 'recover');
   if (input.current && !input.current()) return;
+  // The recovery attempt was already spent and this turn again recorded no tool call: say so once, never silently.
+  if (verdict === 'stalled') await loopStalled(input.sessionId, input.conversationId,
+    await goalReplySourceTurn(input.sessionId, input.silenceSourceTurnId ?? input.turnId) ?? input.turnId, true);
   goalReplies.set(input.conversationId, {
     conversationId: input.conversationId,
     sessionId: input.sessionId,
@@ -756,12 +760,38 @@ export async function automaticLoopHasMcpWork(sessionId: string, conversationId:
   return !!source && await turnHasMcpCall(sessionId, conversationId, source);
 }
 
+/**
+ * Exact recorded MCP work continues a Loop. A completed native final of the exact latest turn with
+ * none (a plain Thinking chat never reaches the finish hold) gets ONE recovery attempt: the durable
+ * `redraft` receipt on that turn's finishTurn. The next such turn finds it spent and stalls.
+ */
+async function loopTurnVerdict(sessionId: string, conversationId: string, turnId: string): Promise<'work' | 'recover' | 'stalled' | 'none'> {
+  if (await automaticLoopHasMcpWork(sessionId, conversationId, turnId)) return 'work';
+  const source = await goalReplySourceTurn(sessionId, turnId);
+  const session = await getSession(sessionId);
+  const finish = session?.finishTurn;
+  if (!source || session?.conversationId !== conversationId || finish?.turnId !== source || finish.conversationId !== conversationId) return 'none';
+  // A finish-capable chat (Astra, Loop Pro) recovers through the held finish path instead, with its own rule.
+  const selected = session.selectedModel;
+  if (selected?.conversationId === conversationId && supportsFinishAutomation('loop', selected.model, selected.reasoningEffort)) return 'none';
+  const spent = finish.noToolRedraftAt !== undefined && finish.noToolRedraftAt >= (goalSwitches.get(conversationId)?.at ?? 0);
+  // The receipt on this very turn is the proof that its recovery draft was owed: it stays claimable and deliverable
+  // (a typed reply is itself a newer event, so the final cannot be re-read once it is sent).
+  if (spent && finish.noToolRedraftTurn === source) return 'recover';
+  if (!await readCompletedFinal(sessionId, conversationId, source)) return 'none';
+  return spent ? 'stalled' : 'recover';
+}
+
 /** Older restored automatic debt has no exemption; URL/reply-id prefixes grant none. */
-export async function loopReplyHasAuthority(sessionId: string, conversationId: string, turnId: string): Promise<boolean> {
-  if (goalSwitchFor(conversationId).mode !== 'loop') return true;
+async function loopReplyVerdict(sessionId: string, conversationId: string, turnId: string): Promise<'work' | 'recover' | 'stalled' | 'none'> {
+  if (goalSwitchFor(conversationId).mode !== 'loop') return 'work';
   const reply = goalReplies.get(conversationId);
-  if (reply?.sessionId === sessionId && reply.turnId === turnId && reply.state === 'pending' && reply.explicitActivation) return true;
-  return automaticLoopHasMcpWork(sessionId, conversationId, reply?.turnId === turnId ? reply.silenceSourceTurnId ?? turnId : turnId);
+  if (reply?.sessionId === sessionId && reply.turnId === turnId && reply.state === 'pending' && reply.explicitActivation) return 'work';
+  return loopTurnVerdict(sessionId, conversationId, reply?.turnId === turnId ? reply.silenceSourceTurnId ?? turnId : turnId);
+}
+export async function loopReplyHasAuthority(sessionId: string, conversationId: string, turnId: string): Promise<boolean> {
+  const verdict = await loopReplyVerdict(sessionId, conversationId, turnId);
+  return verdict === 'work' || verdict === 'recover';
 }
 
 /** Durable state file for per-chat Goal objectives. */
@@ -1923,7 +1953,12 @@ async function requestDrivingDecision(
 
 async function run(draft: GoalDraft): Promise<void> {
   if (await astraFinishOnly(draft.sessionId, draft.conversationId)) return settle(draft, 'no-reply');
-  if (draft.mode === 'loop' && !await loopReplyHasAuthority(draft.sessionId, draft.conversationId, draft.turnId)) return settle(draft, 'no-reply');
+  let recovery: string | null = null;
+  if (draft.mode === 'loop') {
+    const verdict = await loopReplyVerdict(draft.sessionId, draft.conversationId, draft.turnId);
+    if (verdict !== 'work' && verdict !== 'recover') return settle(draft, 'no-reply');
+    if (verdict === 'recover') recovery = await goalReplySourceTurn(draft.sessionId, draft.turnId) ?? null;
+  }
   const { endpoint, reasoning } = draft;
   const key = draft.backend === 'api' ? await goalProviderKey(endpoint.kind) : null;
   if (draft.acknowledged || drafts.get(draft.conversationId) !== draft) return;
@@ -1950,7 +1985,7 @@ async function run(draft: GoalDraft): Promise<void> {
   draft.abort = abort;
   const timer = setTimeout(() => abort.abort(new DOMException('Goal request timed out', 'TimeoutError')), REQUEST_TIMEOUT_MS);
   try {
-    const decision = draft.backend === 'templates' ? templateGoalDecision(messages.filter((message) => message.role === 'assistant').at(-1)?.content ?? '', Math.floor(Math.random() * 200), Math.floor(Math.random() * 200)) : await requestDrivingDecision({
+    const decision = draft.backend === 'templates' ? templateGoalDecision(messages.filter((message) => message.role === 'assistant').at(-1)?.content ?? '', Math.floor(Math.random() * 200), Math.floor(Math.random() * 200)) : await (recovery ? requestGoalDecision : requestDrivingDecision)({
       backend: draft.backend,
       endpoint,
       reasoning,
@@ -1990,6 +2025,11 @@ async function run(draft: GoalDraft): Promise<void> {
     if (decision.action === 'http' || decision.action === 'invalid') {
       logWarn(`goal: draft for ${draft.conversationId} failed — ${decision.error}`);
       return settle(draft, 'failed', decision.error);
+    }
+    if (recovery && !await spendLoopRedraft(draft.sessionId, draft.conversationId, recovery)) return settle(draft, 'failed', 'goal_reply_not_durable');
+    if (recovery && decision.action === 'stop') {
+      await loopStalled(draft.sessionId, draft.conversationId, recovery, false);
+      return settle(draft, 'failed', 'loop_mcp_call_missing');
     }
     if (decision.action === 'stop') {
       // Loop has already been asked again for exactly this, up to its limit. Reaching here
@@ -2072,6 +2112,13 @@ async function loopStalled(sessionId: string, conversationId: string, turnId: st
   return new TaskRequestError('loop_stalled', false);
 }
 
+/** The one recovery attempt, spent once the helper has answered (continue or stop); false if it could not be recorded. */
+async function spendLoopRedraft(sessionId: string, conversationId: string, turnId: string): Promise<boolean> {
+  const { recordProgress } = await import('./session/recorder.js');
+  return !!await recordProgress(sessionId, `loop-redraft:${turnId}:${Date.now()}`, 'This Loop turn made no tool call; one recovery attempt was used. A turn that again makes none stops Loop.',
+    undefined, turnId, { state: 'redraft', conversationId });
+}
+
 /** Finish uses the selected Goal/Loop driver; its caller owns delivery and hold release. */
 export async function draftFastFollowup(sessionId: string, signal: AbortSignal = AbortSignal.timeout(180000), preparedMessages?: ChatMessage[], publish?: GoalRequest['publish'], mode: GoalMode = 'loop'): Promise<string | null> {
   let redraftTurn: string | null = null;
@@ -2123,10 +2170,8 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
         throw nativeGoalFailure(`request_failed: ${error instanceof Error ? error.message : error}`, backend);
       });
   if (redraftTurn && (decision.action === 'continue' || decision.action === 'stop')) {
-    // Spent once the helper has answered (continue or stop); a transport failure retries without spending it.
-    const { recordProgress } = await import('./session/recorder.js');
-    if (!await recordProgress(sessionId, `loop-redraft:${redraftTurn}:${Date.now()}`, 'This Loop turn made no tool call; one recovery attempt was used. A turn that again makes none stops Loop.',
-      undefined, redraftTurn, { state: 'redraft', conversationId: session.conversationId })) throw new Error('Loop redraft could not be recorded; no follow-up was sent');
+    // A transport failure retries without spending it.
+    if (!await spendLoopRedraft(sessionId, session.conversationId, redraftTurn)) throw new Error('Loop redraft could not be recorded; no follow-up was sent');
   }
   if (decision.action === 'stop') {
     // The one no-tool redraft is a single helper call: a stop there ends the turn visibly, with no re-asking.

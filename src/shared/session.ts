@@ -772,6 +772,8 @@ export interface SessionSummary {
     decisionAt?: number;
     /** When this held turn's one no-tool Loop redraft was spent; cleared by a real tool call. */
     noToolRedraftAt?: number;
+    /** The turn whose finish or completion spent that redraft; a later turn finds it already spent. */
+    noToolRedraftTurn?: string;
   } | null;
   /** Agents seen in this session, prime first. Empty when no swarm ran. */
   agents: string[];

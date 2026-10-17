@@ -12791,49 +12791,20 @@ describe('unattributed activity recovery', () => {
     } finally { resetGoalStateForTests(); await setSecret('openRouterApiKey', ''); await saveConfig(previous); vi.useRealTimers(); }
   });
 
-  it('gives a completed native Loop turn without source MCP one recovery through the real draft, activity and ack gates, then blocks the next; deliberate idle activation still works', async () => {
+  it('blocks automatic Loop without source MCP but allows deliberate idle activation', async () => {
     const chat = 'c9494949-1111-2222-3333-444444444444';
     const goal = await import('../src/main/goal.js');
-    const { readRecentEvents } = await import('../src/main/session/store.js');
     const previous = getConfig();
-    await saveConfig({ ...previous, goal: { ...previous.goal, enabled: true, mode: 'loop', backend: 'api', loopBackend: 'api', model: 'deepseek/deepseek-v4-flash' } });
+    await saveConfig({ ...previous, goal: { ...previous.goal, enabled: true, mode: 'loop' } });
     await setSecret('openRouterApiKey', 'sk-or-loop-proof-test');
-    const realFetch = globalThis.fetch;
-    const helper = vi.fn(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ action: 'continue', reply: 'run the tests and fix what fails' }) } }] }));
-    globalThis.fetch = helper as never;
-    const noToolTurn = (turn: string) => events(chat, [openTurn(turn), { kind: 'assistant_message', turnId: turn, messageId: `${turn}-final`,
-      time: Date.now(), text: 'I cannot access the MCP tools.', final: true, state: 'final', activeNow: true, goalEligible: true }, endTurn(turn, 'completed')]);
-    const activity = async () => (await request('GET', `/activity?conversationId=${chat}&goalClient=page`)).body.goal;
     try {
       await pair();
       await events(chat, [{ kind: 'model_selection', model: 'GPT-5.6 Sol', reasoningEffort: 'high', time: Date.now() },
-        { kind: 'user_message', time: Date.now(), text: 'diagnose the test suite', messageId: 'q-loop-without-mcp' }]);
-      await noToolTurn('loop-without-mcp');
-      // Changed expectation: this completed native turn used to be refused outright (pending null, 409). A plain
-      // Thinking chat has no finish hold, so it now gets exactly one recovery attempt.
-      expect(goalPendingReplyFor(chat)).toMatchObject({ turnId: 'loop-without-mcp' });
-      const started = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp', clientId: 'page' } });
-      expect(started.status).toBe(200);
-      await vi.waitFor(async () => expect((await activity()).draft).toMatchObject({ stage: 'ready', turnId: 'loop-without-mcp' }), { timeout: 10_000 });
-      expect(helper).toHaveBeenCalledTimes(1);
-
-      // The durable budget is spent now. Every later gate must still honour this same reply, exactly once.
-      const spent = await activity();
-      expect(spent.pending).toMatchObject({ turnId: 'loop-without-mcp' });
-      expect(spent.draft).toMatchObject({ stage: 'ready', turnId: 'loop-without-mcp', token: expect.any(String) });
-      const again = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp', clientId: 'page' } });
-      expect(again.status).toBe(200);
-      const busy = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp', clientId: 'page', nativeBusy: true } });
-      expect(busy.status).toBe(200);
-      expect(helper).toHaveBeenCalledTimes(1);
-      const ack = await request('POST', '/goal/ack', { body: { conversationId: chat, token: spent.draft.token, clientId: 'page' } });
-      expect(ack.body.acknowledged).toBe(true);
+        openTurn('loop-without-mcp'), { kind: 'assistant_message', turnId: 'loop-without-mcp', messageId: 'loop-no-tools-final',
+          time: Date.now(), text: 'I cannot access the MCP tools.', final: true, state: 'final', activeNow: true, goalEligible: true },
+        endTurn('loop-without-mcp', 'completed')]);
       expect(goalPendingReplyFor(chat)).toBeNull();
-
-      // The next native turn also recorded no tool call: no pending, a non-retryable 409, a visible stalled row, no helper call.
-      await noToolTurn('loop-without-mcp-2');
-      expect(goalPendingReplyFor(chat)).toBeNull();
-      const refused = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp-2' } });
+      const refused = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp' } });
       expect(refused.status).toBe(409);
       expect(refused.body).toMatchObject({ error: 'loop_mcp_call_missing', retryable: false });
       expect(refused.body.message).toContain('No MCP tool call was recorded in the last response');
@@ -12841,20 +12812,14 @@ describe('unattributed activity recovery', () => {
       expect(refused.body.message).toContain('the tool connection may have been lost');
       expect(refused.body.message).toContain('Answer it');
       expect(refused.body.message).toContain('Loop remains enabled');
-      const sessionId = goal.snapshotGoalReplies().replies.find(row => row.conversationId === chat)!.sessionId;
-      const stalled = (await readRecentEvents(sessionId, 80)).flatMap((event: any) =>
-        event.kind === 'progress' && event.progressId === 'loop-stalled:loop-without-mcp-2' ? [event.message.text as string] : []);
-      expect(stalled).toEqual([expect.stringContaining('Stalled: this Loop turn made no tool call.')]);
-      expect(helper).toHaveBeenCalledTimes(1);
-
-      // Deliberate idle activation (Off, then On) is unchanged and still earns a draft.
+      expect(goal.goalViewFor(chat)).toBeNull();
       await request('POST', '/settings', { body: { conversationId: chat, loop: false } });
       await request('POST', '/settings', { body: { conversationId: chat, loop: true } });
-      expect(goalPendingReplyFor(chat)).toMatchObject({ turnId: 'loop-without-mcp-2' });
+      expect(goalPendingReplyFor(chat)).toMatchObject({ turnId: 'loop-without-mcp' });
       expect(goal.snapshotGoalReplies().replies.find(row => row.conversationId === chat)).toMatchObject({ explicitActivation: true });
-      const allowed = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp-2', terminalRequired: true } });
+      const allowed = await request('POST', '/goal/draft', { body: { conversationId: chat, turnId: 'loop-without-mcp', terminalRequired: true } });
       expect(`${allowed.status} ${JSON.stringify(allowed.body)}`).toMatch(/^200 /);
-    } finally { globalThis.fetch = realFetch; resetGoalStateForTests(); await setSecret('openRouterApiKey', ''); await saveConfig(previous); }
+    } finally { resetGoalStateForTests(); await setSecret('openRouterApiKey', ''); await saveConfig(previous); }
   });
 
   it('leaves a silent plain chat where it fell when tab recovery is off', async () => {

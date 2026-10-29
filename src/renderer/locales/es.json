@@ -4210,5 +4210,7 @@
   "Goal and Loop let go": "Objetivo y Bucle sueltan",
   "A finished Goal or Loop run frees its browser tabs, and Goal no longer ends while the plan has open steps.": "Una ejecución terminada de Objetivo o Bucle libera sus pestañas del navegador, y Objetivo ya no termina mientras el plan tenga pasos abiertos.",
   "A newer browser engine": "Un motor de navegador más nuevo",
-  "The built-in browser now runs on Electron 45 (Chromium 156).": "El navegador integrado ahora usa Electron 45 (Chromium 156)."
+  "The built-in browser now runs on Electron 45 (Chromium 156).": "El navegador integrado ahora usa Electron 45 (Chromium 156).",
+  "Answer tool approvals automatically": "Responder automáticamente a las aprobaciones de herramientas",
+  "ChatGPT asks \"Allow ChatGPT to use Chat On Steroids …?\" again in every new chat and after a page reload, even after you chose Always allow. When on, the app presses Allow once on cards that name Chat On Steroids, so a run never waits for you, and logs each answer. This includes cards ChatGPT's safety check raised: a web page or file that steers the model can then run commands without you looking. Turn it off to approve each card yourself.": "ChatGPT vuelve a preguntar «¿Permitir que ChatGPT use Chat On Steroids …?» en cada chat nuevo y tras recargar la página, aunque hayas elegido Permitir siempre. Si está activado, la aplicación pulsa Permitir una vez en las tarjetas que nombran Chat On Steroids, para que una ejecución nunca espere por ti, y registra cada respuesta. Incluye las tarjetas que provocó la comprobación de seguridad de ChatGPT: una página web o un archivo que dirija al modelo podrá ejecutar comandos sin que lo veas. Desactívalo para aprobar cada tarjeta tú mismo."
 }

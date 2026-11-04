@@ -23,7 +23,7 @@ async function fixture(held: {tabId:number;owner:string}[] = []) {
       create:vi.fn(async(args:{url:string;active:boolean})=>{const tab={id:99,url:args.url,status:'complete',active:args.active};entries.set(99,tab);return tab;}),
       remove:vi.fn(async(id:number)=>{entries.delete(id);})},
     scripting:{executeScript:vi.fn(async()=>[])},
-    debugger:{attach:vi.fn(async()=>{}),detach:vi.fn(async()=>{}),getTargets:vi.fn(async()=>[]),
+    debugger:{attach:vi.fn(async()=>{}),detach:vi.fn(async()=>{}),getTargets:vi.fn(async():Promise<{tabId:number;attached:boolean}[]>=>[]),
       sendCommand:vi.fn(async(target:{tabId:number},method:string)=>{
         if(method==='Page.getFrameTree') return {frameTree:{frame:{id:'frame',url:entries.get(target.tabId)?.url}}};
         if(method==='Page.createIsolatedWorld') return {executionContextId:1};
@@ -42,13 +42,14 @@ async function fixture(held: {tabId:number;owner:string}[] = []) {
 afterEach(()=>vi.useRealTimers());
 
 describe('browser creation and usable tab discovery',()=>{
-  it('opens the requested destination even if the debugger refuses, and reports the created tab once',async()=>{
+  it('rolls back the exact new background tab if the debugger refuses, without creating a duplicate',async()=>{
     const {chrome,control,entries,command,browserId}=await fixture();
     chrome.debugger.attach.mockRejectedValueOnce(new Error('Another debugger is already attached'));
     const result=await control.execute(command('new',{url:'https://fixture.invalid/task'}));
     expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({url:'https://fixture.invalid/task',active:false});
-    expect(entries.get(99)?.url).toBe('https://fixture.invalid/task');
-    expect(result).toMatchObject({value:{tabId:`${browserId}:99`,created:true,attached:false,navigationRequested:'https://fixture.invalid/task',attachmentError:expect.stringContaining('Another debugger')}});
+    expect(entries.has(99)).toBe(false);
+    expect(result).toMatchObject({value:{tabId:`${browserId}:99`,created:true,attached:false,rolledBack:true,navigationRequested:'https://fixture.invalid/task',attachmentError:expect.stringContaining('Another debugger')}});
+    expect(chrome.tabs.remove).toHaveBeenCalledExactlyOnceWith(99);
     expect(result.error).toBeUndefined();
     expect(chrome.debugger.detach).not.toHaveBeenCalled();
     expect(chrome.debugger.sendCommand).not.toHaveBeenCalled();
@@ -88,7 +89,8 @@ describe('browser creation and usable tab discovery',()=>{
     entries.delete(99);chrome.tabs.onRemoved.fire(99,{});
     // Drive the existing timeout too, so this regression fails instead of hanging on old source.
     await vi.advanceTimersByTimeAsync(5001);
-    expect(await result).toMatchObject({value:{created:true,attached:false,attachmentError:expect.stringContaining('BROWSER_TAB_CLOSED')}});
+    expect(await result).toMatchObject({value:{created:true,attached:false,rolledBack:true,attachmentError:expect.stringContaining('BROWSER_TAB_CLOSED')}});
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
     expect(chrome.debugger.attach).not.toHaveBeenCalled();
     expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
     expect(chrome.tabs.onUpdated.listeners.size).toBe(0);
@@ -99,7 +101,8 @@ describe('browser creation and usable tab discovery',()=>{
     const {chrome,control,entries,command,revoke}=await fixture();
     chrome.tabs.create.mockImplementationOnce(async args=>{const tab={id:99,url:args.url,status:'complete',active:false};entries.set(99,tab);revoke();return tab;});
     const result=await control.execute(command('new',{url:'https://fixture.invalid/'}));
-    expect(result).toMatchObject({value:{created:true,attached:false,attachmentError:expect.stringContaining('PERMISSION_REVOKED')}});
+    expect(result).toMatchObject({value:{created:true,attached:false,rolledBack:false,attachmentError:expect.stringContaining('PERMISSION_REVOKED')}});
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
     expect(chrome.debugger.attach).not.toHaveBeenCalled();
   });
 
@@ -107,6 +110,44 @@ describe('browser creation and usable tab discovery',()=>{
     const {chrome,control,command}=await fixture(Array.from({length:32},(_,i)=>({tabId:100+i,owner:'session:owner'})));
     await expect(control.execute(command('new',{url:'https://fixture.invalid/'}))).rejects.toThrow(/TAB_LIMIT/);
     expect(chrome.tabs.create).not.toHaveBeenCalled();
+  });
+
+  it('requires one caller to reuse its attached tab instead of opening dozens of comparison tabs',async()=>{
+    const {chrome,control,command}=await fixture();
+    const first=await control.execute(command('new',{url:'https://fixture.invalid/one'}));
+    expect(first).toMatchObject({value:{created:true,attached:true}});
+    await expect(control.execute(command('new',{url:'https://fixture.invalid/two'})))
+      .rejects.toThrow(/BROWSER_REUSE_OWNED_TAB/);
+    expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes its own Chrome error-page tab after navigation fails instead of leaking an unowned tab',async()=>{
+    const {chrome,control,entries,command}=await fixture();
+    chrome.tabs.create.mockImplementationOnce(async()=>{const tab={id:99,url:'chrome-error://chromewebdata/',status:'complete',active:false};entries.set(99,tab);return tab;});
+    const result=await control.execute(command('new',{url:'https://fixture.invalid/unreachable'}));
+    expect(result).toMatchObject({value:{created:true,attached:false,rolledBack:true,attachmentError:expect.stringContaining('BROWSER_URL_UNSUPPORTED')}});
+    expect(chrome.tabs.remove).toHaveBeenCalledExactlyOnceWith(99);
+    expect(entries.has(99)).toBe(false);
+  });
+
+  it('does not forcibly close a new tab activated or pinned before the debugger refusal',async()=>{
+    const {chrome,control,entries,command}=await fixture();
+    chrome.debugger.attach.mockRejectedValueOnce(new Error('Another debugger is attached'));
+    chrome.tabs.create.mockImplementationOnce(async args=>{const tab={id:99,url:args.url,status:'complete',active:true};entries.set(99,tab);return tab;});
+    const result=await control.execute(command('new',{url:'https://fixture.invalid/active'}));
+    expect(result).toMatchObject({value:{created:true,attached:false,rolledBack:false}});
+    expect(entries.has(99)).toBe(true);
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  it('preserves a new tab if another debugger claimed it before our attach could finish',async()=>{
+    const {chrome,control,entries,command}=await fixture();
+    chrome.debugger.attach.mockRejectedValueOnce(new Error('Another debugger is already attached'));
+    chrome.debugger.getTargets.mockResolvedValueOnce([{tabId:99,attached:true}]);
+    const result=await control.execute(command('new',{url:'https://fixture.invalid/other-debugger'}));
+    expect(result).toMatchObject({value:{created:true,attached:false,rolledBack:false}});
+    expect(entries.has(99)).toBe(true);
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
   });
 
   it('keeps unsupported destinations from creating any tab',async()=>{

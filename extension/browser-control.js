@@ -357,6 +357,23 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
       chrome.tabs.onUpdated.addListener(changed);chrome.tabs.onRemoved.addListener(removed);void check();
     });
   }
+  async function rollbackUnattachedCreate(tabId,command) {
+    // The exact tab ID came from this command's own tabs.create receipt, not a
+    // browser-wide listing. If attach fails, do not orphan that background tab.
+    // A changed owner/permission or user-active/pinned tab must be preserved.
+    try {
+      await authorize(command);
+      const tab=await chrome.tabs.get(tabId);
+      if (tab.active || tab.pinned || tabs.has(tabId) || protectedTab(tabId,tab.url,command.conversationId)) return false;
+      const targets=await chrome.debugger.getTargets();
+      if (targets.some(target=>target.tabId===tabId && target.attached)) return false;
+      await chrome.tabs.remove(tabId);
+      return true;
+    } catch (cause) {
+      // Chrome may already have removed the exact newly-created tab.
+      return /No tab with id|Invalid tab ID/i.test(cause?.message || '');
+    }
+  }
   async function owned(command) {
     const state = tabs.get(command.args.tabId);
     if (!state) {
@@ -723,17 +740,22 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
         const url = pageURL(args.url || 'about:blank');
         if (tabs.size >= 32) error('BROWSER_TAB_LIMIT: release an unused attachment before opening another tab.');
         await authorize(command);
+        const existing=[...tabs.values()].find(state=>owns(state,command));
+        if (existing) error(`BROWSER_REUSE_OWNED_TAB: this session already owns tab ${handle(existing.tabId)}. Navigate that tab or close it before opening another.`);
         const tab = await chrome.tabs.create({url,active:false});
-        // Creation is already accepted. Preserve that receipt even when attachment fails.
-        // In particular, an unavailable debugger must not strand the requested URL on blank.
+        // Creation is already accepted. A failed attach must not leave a
+        // browser tab no session owns and no session can close.
         try {
           await waitForCreatedDocument(tab.id,url,command);
           await authorize(command);
           const value = await attach(tab.id,command);
           return {value:{...value,created:true,navigationRequested:url,message:'Snapshot this tab to inspect the current destination.'}};
         } catch (cause) {
-          return {value:{tabId:handle(tab.id),created:true,attached:false,navigationRequested:url,attachmentError:cut(cause?.message || cause,1000),
-            message:'The tab was created and its requested navigation started; attachment did not complete. Do not repeat new. Inspect this tab if it still exists; attach the same tab only when interaction is needed and available.'}};
+          const rolledBack=await rollbackUnattachedCreate(tab.id,command);
+          return {value:{tabId:handle(tab.id),created:true,attached:false,rolledBack,navigationRequested:url,attachmentError:cut(cause?.message || cause,1000),
+            message:rolledBack
+              ? 'Attachment failed and the exact newly created tab was closed; no tab remains from this operation.'
+              : 'Attachment failed; this tab may still exist because cleanup was unsafe or denied. Do not repeat new. Keep its exact ID for owner-bound recovery.'}};
         }
       }
       const state = await owned(command);

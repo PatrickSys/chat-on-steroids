@@ -13,7 +13,9 @@
     "tabs",
     "tabGroups"
   ],
-  "optional_permissions": ["cookies"],
+  "optional_permissions": [
+    "cookies"
+  ],
   "host_permissions": [
     "http://*/*",
     "https://*/*",

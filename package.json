@@ -105,6 +105,7 @@
       "silence-diagnostic-only",
       "durable-pickup-budget",
       "command-output-drain"
-    ]
+    ],
+    "builtFrom": "8e779c455042d9a86eb0f544918324f11c51111f"
   }
 }

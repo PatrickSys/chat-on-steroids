@@ -1187,9 +1187,9 @@ THE SOFTWARE.
 
 
 ================================================================================
-@codemirror/merge@6.12.3
+@codemirror/merge@6.13.0
 Declared license: MIT
-Package: https://www.npmjs.com/package/@codemirror/merge/v/6.12.3
+Package: https://www.npmjs.com/package/@codemirror/merge/v/6.13.0
 
 --- LICENSE ---
 MIT License
@@ -1361,9 +1361,9 @@ SOFTWARE.
 
 
 ================================================================================
-@hono/node-server@1.19.17
+@hono/node-server@2.1.11
 Declared license: MIT
-Package: https://www.npmjs.com/package/@hono/node-server/v/1.19.17
+Package: https://www.npmjs.com/package/@hono/node-server/v/2.1.11
 
 --- LICENSE ---
 MIT License
@@ -2573,9 +2573,9 @@ THE SOFTWARE.
 
 
 ================================================================================
-@koromix/koffi-win32-x64@3.3.5
+@koromix/koffi-win32-x64@3.3.8
 Declared license: MIT
-Package: https://www.npmjs.com/package/@koromix/koffi-win32-x64/v/3.3.5
+Package: https://www.npmjs.com/package/@koromix/koffi-win32-x64/v/3.3.8
 
 --- koffi/LICENSE.txt (same-version binary distribution) ---
 MIT License
@@ -4140,9 +4140,9 @@ Package: https://www.npmjs.com/package/@types/mute-stream/v/0.0.4
 
 
 ================================================================================
-@types/node@24.19.2
+@types/node@24.19.4
 Declared license: MIT
-Package: https://www.npmjs.com/package/@types/node/v/24.19.2
+Package: https://www.npmjs.com/package/@types/node/v/24.19.4
 
 --- LICENSE ---
     MIT License
@@ -5262,9 +5262,9 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
 ================================================================================
-hono@4.13.7
+hono@4.13.23
 Declared license: MIT
-Package: https://www.npmjs.com/package/hono/v/4.13.7
+Package: https://www.npmjs.com/package/hono/v/4.13.23
 
 --- LICENSE ---
 MIT License
@@ -5528,9 +5528,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ================================================================================
-koffi@3.3.5
+koffi@3.3.8
 Declared license: MIT
-Package: https://www.npmjs.com/package/koffi/v/3.3.5
+Package: https://www.npmjs.com/package/koffi/v/3.3.8
 
 --- LICENSE.txt ---
 MIT License
@@ -5594,9 +5594,9 @@ SOFTWARE.
 
 
 ================================================================================
-marked@18.2.0
+marked@18.3.0
 Declared license: MIT
-Package: https://www.npmjs.com/package/marked/v/18.2.0
+Package: https://www.npmjs.com/package/marked/v/18.3.0
 
 --- LICENSE ---
 # License information
@@ -5715,9 +5715,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ================================================================================
-node-forge@1.4.0
+node-forge@1.4.4
 Declared license: (BSD-3-Clause OR GPL-2.0)
-Package: https://www.npmjs.com/package/node-forge/v/1.4.0
+Package: https://www.npmjs.com/package/node-forge/v/1.4.4
 
 --- LICENSE ---
 You may use the Forge project under the terms of either the BSD License or the
@@ -6177,9 +6177,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ================================================================================
-pdfjs-dist@6.4.299
+pdfjs-dist@6.5.438
 Declared license: Apache-2.0
-Package: https://www.npmjs.com/package/pdfjs-dist/v/6.4.299
+Package: https://www.npmjs.com/package/pdfjs-dist/v/6.5.438
 
 --- LICENSE ---
 
@@ -7219,6 +7219,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
+--- wasm/LICENSE_PDFJS_QUICKJS ---
+MIT License
+
+Copyright (c) 2026 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
 --- wasm/LICENSE_QCMS ---
 qcms
 Copyright (C) 2009-2024 Mozilla Corporation
@@ -7241,6 +7265,31 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION 
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION 
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+--- wasm/LICENSE_QUICKJS ---
+QuickJS Javascript Engine
+
+Copyright (c) 2017-2021 Fabrice Bellard
+Copyright (c) 2017-2021 Charlie Gordon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 
 ================================================================================
@@ -7972,9 +8021,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ================================================================================
-ws@8.22.0
+ws@8.23.1
 Declared license: MIT
-Package: https://www.npmjs.com/package/ws/v/8.22.0
+Package: https://www.npmjs.com/package/ws/v/8.23.1
 
 --- LICENSE ---
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>

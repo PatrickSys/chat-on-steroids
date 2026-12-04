@@ -9,6 +9,10 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.1.59] - Private carry
+
+Retain the private history, approval and recovery fixes; no public release.
+
 ## [2.1.58] — Answers recorded again on ChatGPT's new page layout, queues that release sooner, and Electron 45
 ChatGPT changed its page on 2 December and the app stopped recording answers on some accounts; it reads both layouts again. Stuck turns, queues and browser tabs release sooner, a suspended tab is no longer reloaded forever, and the built-in browser moves to Electron 45 (Chromium 156).
 ### 👉 After updating

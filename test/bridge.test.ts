@@ -14354,6 +14354,7 @@ describe('unattributed activity recovery', () => {
         const gate = faultGate();
         const finalPageGate = faultGate();
         const reload = vi.fn();
+        const reloadTab = vi.fn();
         const create = vi.fn();
         let receipts = 0;
         const tab = { id: 76, url: `https://chatgpt.com/c/${PRIME}` };
@@ -14376,12 +14377,15 @@ describe('unattributed activity recovery', () => {
           }
         });
         const source = readFileSync(new URL('../extension/background.js', import.meta.url), 'utf8');
-        const repair = vm.runInNewContext(`${source.slice(source.indexOf('function repairChangeDetail('),
-          source.indexOf('\nfunction conversationStillOpen('))}\nperformBrowserRepairs`, {
+        const parserStart = source.indexOf('function conversationFromUrl(');
+        const parser = source.slice(parserStart, source.indexOf('\n}', parserStart) + 2);
+        const worker = source.slice(source.indexOf('function repairChangeDetail('), source.indexOf('\nfunction conversationStillOpen('));
+        const repair = vm.runInNewContext(`${parser}\n${worker}\nperformBrowserRepairs`, {
+          URL,
           tabConversations: { '76': PRIME }, tabDocuments: { '76': 'live-document' }, tabEpochs: { '76': 0 },
           conversationForTab: (value: { url?: string }) => value.url?.split('/c/')[1] ?? null,
           createChatTab: create, CHATGPT_TAB_URLS: ['https://chatgpt.com/*'],
-          chrome: { tabs: { query: async () => [tab], get: async () => tab, reload } },
+          chrome: { tabs: { query: async () => [tab], get: async () => tab, reload: reloadTab } },
           call: async (route: string, init?: { method?: string; body?: string }) => {
             if (new URL(route, base).searchParams.has('repaired')) receipts++;
             const result = await request(init?.method ?? 'GET', route,
@@ -14397,15 +14401,18 @@ describe('unattributed activity recovery', () => {
             return { safe: true, revision: 1, turnId: 'paired-authority', questionId: 'question' };
           }
         });
-        const running = repair([handout], {});
-        await gate.entered;
+        const running: Promise<void> = repair([handout], {});
+        const finishedBeforeCheckpoint = running.then(() => {
+          throw new Error('Browser repair completed before reaching its expected checkpoint');
+        });
+        await Promise.race([gate.entered, finishedBeforeCheckpoint]);
         if (state === 'history-limit') await events(PRIME, [{ kind: 'chat_error', time: Date.now(),
           turnId: 'paired-authority', recoverable: false, blocking: true, retryAt: Date.now() + 31_000,
           text: 'ChatGPT temporarily rate-limited loading this conversation history.' }]);
         if (state === 'stopped') await events(PRIME, [endTurn('paired-authority', 'stopped')]);
         gate.release();
         if (state.startsWith('late-')) {
-          await finalPageGate.entered;
+          await Promise.race([finalPageGate.entered, finishedBeforeCheckpoint]);
           if (state === 'late-stopped') await events(PRIME, [endTurn('paired-authority', 'stopped')]);
           else await events(PRIME, [{ kind: 'chat_error', time: Date.now(), turnId: 'paired-authority', recoverable: false,
             blocking: true, retryAt: Date.now() + 31_000, text: 'ChatGPT temporarily rate-limited loading this conversation history.' }]);
@@ -14417,7 +14424,7 @@ describe('unattributed activity recovery', () => {
         expect(create).not.toHaveBeenCalled();
         expect(receipts).toBe(state === 'current' ? 1 : 0);
         if (state === 'inspection-error') {
-          expect(getLog().some(entry => entry.message.includes('recovery deferred before any browser action'))).toBe(true);
+          expect(getLog().some(entry => entry.message.includes(`recovery deferred before any browser action for ${PRIME}`))).toBe(true);
           const next = await maintenance();
           expect(next, JSON.stringify(getLog().slice(-8))).toMatchObject({ conversationId: PRIME, reason });
           expect(next!.token).not.toBe(handout!.token);
@@ -14432,7 +14439,7 @@ describe('unattributed activity recovery', () => {
         if (state === 'page-progress') {
           // The native commit was spent before the page's final veto. This handout finishes;
           // it cannot refund its authority or mint an immediate replacement attempt.
-          expect(getLog().some(entry => entry.message.includes(`browser reported failed ${reason} recovery`))).toBe(true);
+          expect(getLog().some(entry => entry.message.includes(`browser reported failed ${reason} recovery for ${PRIME}`))).toBe(true);
           expect((await request('POST', '/repairs/claim', { body: { token: handout!.token,
             conversationId: PRIME, validate: true, commit: true } })).body.allowed).toBe(false);
           expect(await maintenance()).toBeNull();
@@ -14466,6 +14473,7 @@ describe('unattributed activity recovery', () => {
           await vi.advanceTimersByTimeAsync(300_000);
           expect(await maintenance()).toBeNull();
         }
+        expect(reloadTab).not.toHaveBeenCalled();
       } finally { vi.useRealTimers(); }
     });
 

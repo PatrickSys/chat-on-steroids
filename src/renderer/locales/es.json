@@ -1597,6 +1597,7 @@
   "No installed skills.": "No hay Skills instaladas.",
   "No recorded conversation is available to continue. Send a task first.": "No hay ninguna conversación registrada disponible para continuar. Envía primero una tarea.",
   "No skills yet.": "Aún no hay Skills.",
+  "Enter the task in Goal/Loop. Include the file path in the instructions if the executor needs it.": "Introduce la tarea en Objetivo/Bucle. Incluye la ruta del archivo en las instrucciones si el agente que ejecuta la tarea la necesita.",
   "No task was provided. Enter a task before starting Goal/Loop.": "No se proporcionó ninguna tarea. Introduce una tarea antes de iniciar Objetivo/Bucle.",
   "Notify me · Write or Generate Goal": "Avisarme · Escribir o generar Objetivo",
   "Open the Core plugin's Actions list in ChatGPT. Check for read, and for exec_command when command access is enabled in CoS. An empty list needs attention even when the tunnel says Connected.": "Abre la lista de acciones del complemento Core en ChatGPT. Comprueba que aparezca read y también exec_command cuando el acceso a comandos esté habilitado en CoS. Una lista vacía requiere atención aunque el túnel indique Conectado.",

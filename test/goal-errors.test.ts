@@ -81,7 +81,7 @@ describe('Goal failure explanations', () => {
       'goal_browser_busy', 'goal_browser_cancelled', 'goal_browser_send_failed', 'goal_browser_send_unconfirmed',
       'goal_owned_elsewhere', 'goal_final_not_confirmed', 'astra_finish_only', 'goal_disabled', 'goal_worker_chat',
       'conversation_superseded', 'chat_blocked', 'session_not_recorded', 'no_conversation', 'no_objective',
-      'nothing_to_open_with', 'goal_helper_stop_unverified', 'loop_stop_refused', 'goal_marker_missing', 'goal_reply_not_durable',
+      'goal_objective_path_only', 'nothing_to_open_with', 'goal_helper_stop_unverified', 'loop_stop_refused', 'goal_marker_missing', 'goal_reply_not_durable',
       'goal_ack_not_durable', 'goal_switch_not_durable', 'goal_objective_not_durable',
       'invalid_goal_decision_json', 'provider_completion_error'
     ];
@@ -95,16 +95,18 @@ describe('Goal failure explanations', () => {
       for (const source of [...fixed, ...parameterized]) {
         expect(Object.hasOwn(catalog, source), `${locale}: ${source}`).toBe(true);
       }
-      const noToolNotice = goalErrorMessage('loop_mcp_call_missing');
-      expect(catalog[noToolNotice], locale).toBeTruthy();
-      expect(catalog[noToolNotice], locale).not.toBe(noToolNotice);
+      for (const code of ['loop_mcp_call_missing', 'goal_objective_path_only']) {
+        const notice = goalErrorMessage(code);
+        expect(catalog[notice], locale).toBeTruthy();
+        expect(catalog[notice], locale).not.toBe(notice);
+      }
     }
   });
 
   it('gives the page a catalog key for selected explanations in the existing eight extension languages', () => {
     const codes = [
       'out_of_credit', 'auth_rejected', 'no_api_key', 'rate_limited', 'loop_mcp_call_missing',
-      'goal_context_too_large', 'request_failed', 'request_failed: fetch failed', 'request_failed: no_api_key'
+      'goal_context_too_large', 'goal_objective_path_only', 'request_failed', 'request_failed: fetch failed', 'request_failed: no_api_key'
     ];
     const locales = ['de', 'en', 'es', 'fr', 'ja', 'ko', 'pt_BR', 'pt_PT', 'ru', 'tr', 'vi', 'zh_CN', 'zh_TW'];
     const catalogs = extensionCatalogs(locales);

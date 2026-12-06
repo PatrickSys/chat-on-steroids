@@ -1,4 +1,5 @@
 import { GOAL_MARKER_INSTRUCTION } from '../src/shared/goal-templates.js';
+import { goalErrorMessage } from '../src/shared/goal-errors.js';
 import { currentCoreInstructions } from '../src/main/mcp/instructions.js';
 import { prependUserPrompt, userPromptText } from '../src/shared/user-prompt.js';
 import { finishInstruction } from '../src/shared/finish.js';
@@ -2143,6 +2144,38 @@ afterAll(async () => {
 });
 const message = (sessionId: string | null, automation: 'off' | 'goal' | 'loop') => ({
   id: randomUUID(), sessionId, automation, text: 'Complete this request', mode: 'auto', dueAt: Date.now(), model: null, reasoningEffort: null
+});
+
+it.each(['goal', 'loop'] as const)('refuses an ordinary %s send with a bare path before queueing', async automation => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Send with objective', conversationId });
+  await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
+  const switchBefore = goal.goalSwitchFor(conversationId);
+  const objective = 'C:\\fixture\\task.md';
+  const payload = { ...message(session.id, automation), objective };
+  const send = (value: typeof payload) => handlers.get('sessions:send')!(null, value);
+
+  expect(await send(payload)).toEqual({ ok: false, error: goalErrorMessage('goal_objective_path_only') });
+  expect((await input.listInputs()).some(row => row.id === payload.id)).toBe(false);
+  expect(goal.goalObjectiveFor(conversationId)).toBe('Finish the existing task');
+  expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
+
+  expect(await send({ ...payload, objective: `Review the instructions in ${objective}` })).toMatchObject({ ok: true });
+});
+
+it('preserves the current Goal controls when an old queued message carries a bare path', async () => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Queued objective', conversationId });
+  await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
+  await goal.setGoalSwitchNow(conversationId, 'goal', true);
+  const switchBefore = goal.goalSwitchFor(conversationId);
+  const row = await input.enqueueInput({ ...message(session.id, 'loop'), mode: 'auto', objective: '/fixture/task.md' });
+
+  await expect(input.claimBrowserInput(row.id, 'objective-document', conversationId, true))
+    .rejects.toThrow('goal_objective_path_only');
+  expect((await input.listInputs()).find(entry => entry.id === row.id)?.state).toBe('failed');
+  expect(goal.goalObjectiveFor(conversationId)).toBe('Finish the existing task');
+  expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
 });
 
 it('bounds an explicit next-tool delivery to four recorded images', async () => {

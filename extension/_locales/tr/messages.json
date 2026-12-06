@@ -1106,6 +1106,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "Sağlayıcı yanıtı boyut sınırını aştı. Başka bir devam modeli seçin veya daha kısa yanıtlar isteyin."
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "Görevi Hedef/Döngü alanına girin. Görevi yürüten ajanın dosya yoluna ihtiyacı varsa yolu talimatlara ekleyin."
+  },
   "content_goal_error_no_api_key": {
     "message": "Devam sağlayıcısı için API anahtarı yapılandırılmamış. Ayarlar'da bir anahtar ekleyin veya ChatGPT devam kaynağını seçin."
   },

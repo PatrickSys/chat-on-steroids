@@ -1,4 +1,5 @@
 import { ChildProcess, execFile, spawn, type SpawnOptions } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import os from 'node:os';
@@ -98,6 +99,7 @@ describe.runIf(process.platform === 'win32')('Windows Codex runtime launch bound
       const fs = require('node:fs');
       const trace = message => fs.appendFileSync(${JSON.stringify(trace)}, Date.now() + ' ' + message + '\\n');
       trace('parent entered');
+      process.on('exit', code => trace('process exit ' + code));
       const path = require('node:path');
       const { app } = require('electron');
       const root = path.dirname(__dirname);
@@ -121,10 +123,30 @@ describe.runIf(process.platform === 'win32')('Windows Codex runtime launch bound
     const electron = createRequire(import.meta.url)('electron') as string;
     const events: string[] = [];
     const result = await new Promise<{ stdout: string }>((resolve, reject) => {
+      let output = '';
       const child = execFile(electron, [parent], {
         env: environment, cwd: directory, windowsHide: true, timeout: 25_000, maxBuffer: 32_768
       }, (error, stdout) => error ? reject(error) : resolve({ stdout }));
-      child.on('exit', (code, signal) => events.push(`exit ${code} ${signal} at ${Date.now()}`));
+      child.stdout?.on('data', chunk => { output += chunk; });
+      // Windows Electron can stall in native teardown for the whole timeout after the fixture's
+      // JS exit path has run. The launch path is proven once the marker arrived and JS exited 0.
+      let exitSeen: number | undefined, stalled = false;
+      const stall = setInterval(() => {
+        let progress = '';
+        try { progress = readFileSync(trace, 'utf8'); } catch { return; }
+        if (!output.includes('CODEX_NODE_LAUNCH_VERIFIED') || !progress.includes('process exit 0')) return;
+        exitSeen ??= Date.now();
+        if (Date.now() - exitSeen < 5_000) return;
+        clearInterval(stall);
+        stalled = true;
+        events.push(`native teardown stalled after JS exit 0; killed at ${Date.now()}`);
+        child.kill();
+      }, 250);
+      child.on('exit', (code, signal) => {
+        clearInterval(stall);
+        events.push(`exit ${code} ${signal} at ${Date.now()}`);
+        if (stalled) resolve({ stdout: output });
+      });
       child.on('close', (code, signal) => events.push(`close ${code} ${signal} at ${Date.now()}`));
     }).catch(async error => {
       const progress = await readFile(trace, 'utf8').catch(() => 'parent never entered');

@@ -370,6 +370,21 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
       chrome.tabs.onUpdated.addListener(changed);chrome.tabs.onRemoved.addListener(removed);void check();
     });
   }
+  async function rollbackCreatedTab(tabId, url, command) {
+    try {
+      const targets = await chrome.debugger?.getTargets();
+      if (!targets || targets.some(target => target.tabId === tabId && target.attached)) return false;
+      await authorize(command);
+      const tab = await getTab(tabId);
+      if (!policy.write || command.epoch !== epoch || command.expiresAt <= Date.now() ||
+          tab.active || tab.pinned || tabs.has(tabId) || protectedTab(tabId,tab.url,command.conversationId) ||
+          (tab.pendingUrl || tab.url) !== url) return false;
+      await chrome.tabs.remove(tabId);
+      return true;
+    } catch (cause) {
+      return /BROWSER_TAB_CLOSED|No tab with id|Invalid tab ID/i.test(cause?.message || '');
+    }
+  }
   async function owned(command) {
     const state = tabs.get(command.args.tabId);
     if (!state) {
@@ -760,16 +775,18 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
           if (tabs.get(owned.state.tabId) === owned.state && owns(owned.state, command) && Number.isInteger(now?.windowId)) { windowId = now.windowId; break; }
         }
         const tab = await chrome.tabs.create({url,active:false,...(windowId === null ? {} : {windowId})});
-        // Creation is already accepted. Preserve that receipt even when attachment fails.
-        // In particular, an unavailable debugger must not strand the requested URL on blank.
+        // Keep the creation receipt even if attachment fails and the tab can be closed.
         try {
           await waitForCreatedDocument(tab.id,url,command);
           await authorize(command);
           const value = await attach(tab.id,command);
           return {value:{...value,created:true,navigationRequested:url,message:'Snapshot this tab to inspect the current destination.'}};
         } catch (cause) {
-          return {value:{tabId:handle(tab.id),created:true,attached:false,navigationRequested:url,attachmentError:cut(cause?.message || cause,1000),
-            message:'The tab was created and its requested navigation started; attachment did not complete. Do not repeat new. Inspect this tab if it still exists; attach the same tab only when interaction is needed and available.'}};
+          const rolledBack = await rollbackCreatedTab(tab.id,url,command);
+          return {value:{tabId:handle(tab.id),created:true,attached:false,rolledBack,navigationRequested:url,attachmentError:cut(cause?.message || cause,1000),
+            message:rolledBack
+              ? 'Attachment failed and the new tab is closed. Review the attachment error before retrying.'
+              : 'Attachment failed and the tab could not be safely closed. Keep its exact tab ID for inspection or recovery.'}};
         }
       }
       const state = await owned(command);

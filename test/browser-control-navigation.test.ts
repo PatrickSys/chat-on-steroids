@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { faultGate } from './helpers.js';
 
 const source = readFileSync('extension/browser-control.js', 'utf8')
   .replace(/^import .*\n/, '').replace('export function ', 'function ');
@@ -53,6 +54,28 @@ describe('browser creation and usable tab discovery',()=>{
     expect(result.error).toBeUndefined();
     expect(chrome.debugger.detach).not.toHaveBeenCalled();
     expect(chrome.debugger.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('checks debugger ownership only after rollback authorization completes', async () => {
+    const { chrome, control, command, transport } = await fixture();
+    const authorization = faultGate();
+    const check = transport.getMockImplementation()!;
+    chrome.debugger.attach.mockImplementationOnce(async () => {
+      transport.mockImplementationOnce(async () => {
+        await authorization.hold();
+        return check();
+      });
+      throw new Error('Debugger unavailable');
+    });
+
+    const result = control.execute(command('new', { url: 'https://fixture.invalid/task' }));
+    await authorization.entered;
+    const checkedWhileAwaitingAuthorization = chrome.debugger.getTargets.mock.calls.length;
+    authorization.release();
+    expect(await result).toMatchObject({ value: { rolledBack: true } });
+    expect(checkedWhileAwaitingAuthorization).toBe(0);
+    expect(chrome.tabs.get.mock.invocationCallOrder.at(-1)).toBeLessThan(chrome.debugger.getTargets.mock.invocationCallOrder[0]!);
+    expect(chrome.debugger.getTargets).toHaveBeenCalledBefore(chrome.tabs.remove);
   });
 
   it.each(['active','pinned','navigated','attached','revoked'] as const)('leaves the created tab open if it is %s when attachment fails',async reason=>{

@@ -1,5 +1,12 @@
 /** Maximum editable Goal instruction size accepted by config and renderer IPC. */
 export const MAX_GOAL_SYSTEM_PROMPT_CHARS = 20_000;
+
+/** A bare absolute text-file path supplies no instructions to the Goal/Loop helper. */
+export function isPathOnlyGoalObjective(text: string): boolean {
+  const value = text.trim().replace(/^(["'])(.*)\1$/, '$2');
+  return value.length <= 4096 && /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(value);
+}
+
 /** Presentation of an existing continuation gate; never grants send authority. */
 export type GoalWait = { reason: 'tools' | 'workers' | 'reviewer' | 'quiet' | 'silence' | 'listening' | 'native-busy' | 'settling' | 'closed' | 'slots' | 'paused'; until?: number };
 /** Default API model, also used when switching back from a custom model namespace. */

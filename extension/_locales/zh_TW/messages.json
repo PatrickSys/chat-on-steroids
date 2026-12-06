@@ -1073,6 +1073,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "供應商回應超過大小限制。請選擇其他續接模型，或要求更短的回覆。"
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "請在目標/循環中輸入任務。如果執行任務的代理程式需要檔案路徑，請在指示中附上該路徑。"
+  },
   "content_goal_error_no_api_key": {
     "message": "未設定續接供應商的 API 金鑰。請在設定中新增，或選擇 ChatGPT 續接來源。"
   },

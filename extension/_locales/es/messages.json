@@ -1139,6 +1139,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "La respuesta del proveedor superó el límite de tamaño. Elige otro modelo de continuación o pide respuestas más breves."
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "Introduce la tarea en Objetivo/Bucle. Incluye la ruta del archivo en las instrucciones si el agente que ejecuta la tarea la necesita."
+  },
   "content_goal_error_no_api_key": {
     "message": "No hay ninguna clave de API configurada para el proveedor de continuación. Añádela en Ajustes o selecciona la fuente de continuación de ChatGPT."
   },

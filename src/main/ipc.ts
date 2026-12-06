@@ -87,7 +87,8 @@ import {
   type Config,
   type SettingsBackupChoice
 } from '../shared/types.js';
-import { MAX_GOAL_SYSTEM_PROMPT_CHARS } from '../shared/goal.js';
+import { isPathOnlyGoalObjective, MAX_GOAL_SYSTEM_PROMPT_CHARS } from '../shared/goal.js';
+import { goalErrorMessage } from '../shared/goal-errors.js';
 import { DEFAULT_HANDOFF_LENGTH, HANDOFF_LENGTHS, MAX_HANDOFF_PROMPT_CHARS } from '../shared/handoff.js';
 import { CUSTOM_CONTINUE_MAX_CHARS } from '../shared/recovery.js';
 import { applySettings, connect, disconnect, getStatus, onStatusChange, rememberRunningSurfaceTokens } from './connection.js';
@@ -762,6 +763,13 @@ function scheduleIpcError(err: unknown): string {
   return err instanceof Error && SCHEDULE_SAFE_ERRORS.has(err.message)
     ? err.message
     : 'The schedule operation failed. Check the local app logs for details.';
+}
+
+function desktopInputObjectiveError(objective: string | undefined): string | undefined {
+  if (objective === undefined || !isPathOnlyGoalObjective(objective)) return;
+  const reason = 'goal_objective_path_only';
+  logInfo(`Desktop input refused (${reason})`);
+  return reason;
 }
 
 /** Wraps a handler so a thrown error becomes a message the UI can show. */
@@ -2316,6 +2324,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
   handle('sessions:send', async (payload) => {
     // Where a message came from is main's to say: the window never marks one as from Telegram.
     const { via: _via, ...input } = inputArgs.parse(payload);
+    if (input.automation !== undefined) {
+      const objectiveError = desktopInputObjectiveError(input.objective);
+      if (objectiveError) throw new Error(goalErrorMessage(objectiveError));
+    }
     await validateInputImages(input.images ?? []);
     return sendDesktopInput(input);
   });
@@ -2925,6 +2937,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
           : text;
     },
     applyAutomation: async (conversationId, automation, phase, objective, loopAfterTurn) => {
+      const objectiveError = desktopInputObjectiveError(objective);
+      if (objectiveError) throw new Error(objectiveError);
       // This message supersedes the old final; never pick that old final up merely
       // because the composer enabled Goal for the next turn.
       const mode = automation === 'off' ? goalSwitchFor(conversationId).mode : automation;

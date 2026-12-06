@@ -1639,6 +1639,7 @@
   "This chat is blocked in the app. Unblock it there before enabling continuation.": "このチャットはアプリでブロックされています。継続を有効にする前に、アプリでブロックを解除してください。",
   "The app has no recorded history for this chat. Enable recording and send a message before using automatic continuation.": "このチャットの記録履歴がアプリにありません。自動継続を使用する前に、記録を有効にしてメッセージを送信してください。",
   "No recorded conversation is available to continue. Send a task first.": "継続できる記録済みの会話がありません。まずタスクを送信してください。",
+  "Enter the task in Goal/Loop. Include the file path in the instructions if the executor needs it.": "ゴール/ループにタスクを入力してください。実行するエージェントにファイルパスが必要な場合は、指示に含めてください。",
   "No task was provided. Enter a task before starting Goal/Loop.": "タスクが指定されていません。ゴール/ループを開始する前にタスクを入力してください。",
   "The helper did not produce an opening message. Make the task more specific and try again.": "ヘルパーが開始メッセージを生成しませんでした。タスクをより具体的にして、もう一度お試しください。",
   "The helper kept choosing to stop instead of writing a Loop continuation. Review the Loop instructions or choose another helper model.": "ヘルパーがループの継続を書く代わりに停止を選び続けました。ループの指示を見直すか、別のヘルパーモデルを選択してください。",

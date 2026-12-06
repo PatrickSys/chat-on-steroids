@@ -195,6 +195,17 @@ describe('send check (#1794)', () => {
   });
 });
 describe('Goal decision backends', () => {
+  it('refuses a bare absolute path before contacting the Goal helper', async () => {
+    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, backend: 'chatgpt' } });
+    const objective = '"C:\\project\\task.md"';
+    expect(await goal.draftOpeningMessage(objective, 'goal')).toEqual({ error: 'goal_objective_path_only' });
+    const conversationId = 'legacy-path-only-goal';
+    const sessionId = await recording(conversationId, 'Previous result');
+    goal.restoreGoalObjectives({ version: 1, savedAt: Date.now(), objectives: [{ conversationId, objective }] });
+    await expect(goal.draftFastFollowup(sessionId, undefined, undefined, undefined, 'goal')).rejects.toThrow('goal_objective_path_only');
+    expect(browser.request).not.toHaveBeenCalled();
+  });
+
   it.each(['api', 'chatgpt'] as const)('sends canonical interim and corrections to the %s Loop without a final answer', async backend => {
     await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, enabled: true, loopBackend: backend } });
     await setSecret('openRouterApiKey', 'test-key');

@@ -1710,6 +1710,7 @@
   "This chat is blocked in the app. Unblock it there before enabling continuation.": "Этот чат заблокирован в приложении. Сначала разблокируйте его там, затем включайте продолжение.",
   "The app has no recorded history for this chat. Enable recording and send a message before using automatic continuation.": "У приложения нет записанной истории этого чата. Включите запись и отправьте сообщение перед использованием автоматического продолжения.",
   "No recorded conversation is available to continue. Send a task first.": "Нет записанного диалога для продолжения. Сначала отправьте задачу.",
+  "Enter the task in Goal/Loop. Include the file path in the instructions if the executor needs it.": "Введите задачу в поле «Цель»/«Цикл». Если агенту для выполнения задачи нужен путь к файлу, укажите его в инструкциях.",
   "No task was provided. Enter a task before starting Goal/Loop.": "Задача не указана. Введите задачу перед запуском «Цели»/«Цикла».",
   "The helper did not produce an opening message. Make the task more specific and try again.": "Помощник не создал первое сообщение. Уточните задачу и повторите попытку.",
   "The helper kept choosing to stop instead of writing a Loop continuation. Review the Loop instructions or choose another helper model.": "Помощник снова выбирает остановку вместо продолжения «Цикла». Проверьте инструкции «Цикла» или выберите другую модель помощника.",

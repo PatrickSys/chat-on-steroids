@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { faultGate } from './helpers.js';
 
 const source = readFileSync('extension/browser-control.js', 'utf8')
   .replace(/^import .*\n/, '').replace('export function ', 'function ');
-type Tab = {id:number;url:string;pendingUrl?:string;status:string;title?:string;active?:boolean;windowId?:number};
+type Tab = {id:number;url:string;pendingUrl?:string;status:string;title?:string;active?:boolean;pinned?:boolean;windowId?:number};
 function event() {
   const listeners = new Set<(...args:any[])=>void>();
   return {addListener:(fn:(...args:any[])=>void)=>listeners.add(fn),removeListener:(fn:(...args:any[])=>void)=>listeners.delete(fn),
@@ -23,7 +24,7 @@ async function fixture(held: {tabId:number;owner:string}[] = []) {
       create:vi.fn(async(args:{url:string;active:boolean;windowId?:number})=>{const tab={id:99,url:args.url,status:'complete',active:args.active,...(args.windowId===undefined?{}:{windowId:args.windowId})} as Tab;entries.set(99,tab);return tab;}),
       remove:vi.fn(async(id:number)=>{entries.delete(id);})},
     scripting:{executeScript:vi.fn(async()=>[])},
-    debugger:{attach:vi.fn(async()=>{}),detach:vi.fn(async()=>{}),getTargets:vi.fn(async()=>[]),
+    debugger:{attach:vi.fn(async()=>{}),detach:vi.fn(async()=>{}),getTargets:vi.fn(async():Promise<{tabId:number;attached:boolean}[]>=>[]),
       sendCommand:vi.fn(async(target:{tabId:number},method:string)=>{
         if(method==='Page.getFrameTree') return {frameTree:{frame:{id:'frame',url:entries.get(target.tabId)?.url}}};
         if(method==='Page.createIsolatedWorld') return {executionContextId:1};
@@ -42,16 +43,55 @@ async function fixture(held: {tabId:number;owner:string}[] = []) {
 afterEach(()=>vi.useRealTimers());
 
 describe('browser creation and usable tab discovery',()=>{
-  it('opens the requested destination even if the debugger refuses, and reports the created tab once',async()=>{
+  it('closes the exact new background tab when attachment fails',async()=>{
     const {chrome,control,entries,command,browserId}=await fixture();
-    chrome.debugger.attach.mockRejectedValueOnce(new Error('Another debugger is already attached'));
+    chrome.debugger.attach.mockRejectedValueOnce(new Error('Debugger unavailable'));
     const result=await control.execute(command('new',{url:'https://fixture.invalid/task'}));
     expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({url:'https://fixture.invalid/task',active:false});
-    expect(entries.get(99)?.url).toBe('https://fixture.invalid/task');
-    expect(result).toMatchObject({value:{tabId:`${browserId}:99`,created:true,attached:false,navigationRequested:'https://fixture.invalid/task',attachmentError:expect.stringContaining('Another debugger')}});
+    expect(entries.has(99)).toBe(false);
+    expect(chrome.tabs.remove).toHaveBeenCalledExactlyOnceWith(99);
+    expect(result).toMatchObject({value:{tabId:`${browserId}:99`,created:true,attached:false,rolledBack:true,navigationRequested:'https://fixture.invalid/task',attachmentError:expect.stringContaining('Debugger unavailable')}});
     expect(result.error).toBeUndefined();
     expect(chrome.debugger.detach).not.toHaveBeenCalled();
     expect(chrome.debugger.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('checks debugger ownership only after rollback authorization completes', async () => {
+    const { chrome, control, command, transport } = await fixture();
+    const authorization = faultGate();
+    const check = transport.getMockImplementation()!;
+    chrome.debugger.attach.mockImplementationOnce(async () => {
+      transport.mockImplementationOnce(async () => {
+        await authorization.hold();
+        return check();
+      });
+      throw new Error('Debugger unavailable');
+    });
+
+    const result = control.execute(command('new', { url: 'https://fixture.invalid/task' }));
+    await authorization.entered;
+    const checkedWhileAwaitingAuthorization = chrome.debugger.getTargets.mock.calls.length;
+    authorization.release();
+    expect(await result).toMatchObject({ value: { rolledBack: true } });
+    expect(checkedWhileAwaitingAuthorization).toBe(0);
+    expect(chrome.tabs.get.mock.invocationCallOrder.at(-1)).toBeLessThan(chrome.debugger.getTargets.mock.invocationCallOrder[0]!);
+    expect(chrome.debugger.getTargets).toHaveBeenCalledBefore(chrome.tabs.remove);
+  });
+
+  it.each(['active','pinned','navigated','attached','revoked'] as const)('leaves the created tab open if it is %s when attachment fails',async reason=>{
+    const {chrome,control,entries,command,revoke}=await fixture();
+    chrome.debugger.attach.mockImplementationOnce(async()=>{
+      const tab=entries.get(99)!;
+      if (reason==='active' || reason==='pinned') tab[reason]=true;
+      if (reason==='navigated') tab.url='https://fixture.invalid/other';
+      if (reason==='attached') chrome.debugger.getTargets.mockResolvedValueOnce([{tabId:99,attached:true}]);
+      if (reason==='revoked') revoke();
+      throw new Error('Debugger unavailable');
+    });
+    const result=await control.execute(command('new',{url:'https://fixture.invalid/task'}));
+    expect(result).toMatchObject({value:{created:true,attached:false,rolledBack:false}});
+    expect(entries.has(99)).toBe(true);
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
   });
 
   // #2095: with two Chrome windows, a new tab used to open in whichever window the person focused last.

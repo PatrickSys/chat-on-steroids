@@ -87,7 +87,8 @@ import {
   GOAL_OBJECTIVE_OPENING_TURN,
   GOAL_OBJECTIVE_TRAILER,
   GOAL_SYSTEM_TRAILER,
-  goalObjectiveMessage
+  goalObjectiveMessage,
+  isPathOnlyGoalObjective
 } from '../shared/goal.js';
 import type { GoalMode, GoalProviderKind, GoalReasoning } from '../shared/types.js';
 import { parseGoalModelReasoning, type GoalModel } from '../shared/goal-reasoning.js';
@@ -177,7 +178,7 @@ export const REQUEST_TIMEOUT_MS = 180_000;
  * belongs to the page's Goal loop, which is the only place that can tell whether the turn is
  * still the one being answered. This is what that loop reads, published as `retryable`.
  */
-const SETTLED_FAILURE = /^(?:auth_rejected|out_of_credit|unknown_model|no_api_key|no_conversation|no_objective|invalid_provider|goal_marker_missing|goal_browser_cancelled|goal_browser_send_unconfirmed|goal_browser_send_failed|goal_helper_stop_unverified)(?:$|:)/;
+const SETTLED_FAILURE = /^(?:auth_rejected|out_of_credit|unknown_model|no_api_key|no_conversation|no_objective|invalid_provider|goal_marker_missing|goal_objective_path_only|goal_browser_cancelled|goal_browser_send_unconfirmed|goal_browser_send_failed|goal_helper_stop_unverified)(?:$|:)/;
 
 /** One failure classification shared by ordinary drafts and the conversation-less opening request. */
 function retryableGoalFailure(error: string): boolean {
@@ -2260,6 +2261,7 @@ async function requestDrivingDecision(
 }
 
 async function run(draft: GoalDraft): Promise<void> {
+  if (isPathOnlyGoalObjective(draft.objective)) return settle(draft, 'failed', 'goal_objective_path_only');
   if (await astraFinishOnly(draft.sessionId, draft.conversationId)) return settle(draft, 'no-reply');
   if (draft.mode === 'loop' && !await loopReplyHasAuthority(draft.sessionId, draft.conversationId, draft.turnId)) return settle(draft, 'no-reply');
   const { endpoint, reasoning } = draft;
@@ -2474,6 +2476,7 @@ export async function draftFastFollowup(sessionId: string, signal: AbortSignal =
     if (!source || !await automaticLoopHasMcpWork(sessionId, session.conversationId, source)) return null;
   }
   const objective = goalObjectiveFor(session.conversationId);
+  if (isPathOnlyGoalObjective(objective)) throw new Error('goal_objective_path_only');
   const { listInputs } = await import('./session/input.js');
   const inputs = await listInputs();
   const appInput = inputs.filter(entry => entry.sessionId === sessionId && entry.purpose !== 'decision' && !entry.finishOwner &&
@@ -2539,6 +2542,7 @@ export async function draftOpeningMessage(
   signal?.throwIfAborted();
   onProgress?.({ phase: 'preparing', text: '' });
   if (!goal) return { error: 'no_objective' };
+  if (isPathOnlyGoalObjective(goal)) return { error: 'goal_objective_path_only' };
   const settings = getConfig().goal;
   const endpoint = goalEndpoint();
   const backend = goalBackendFor(named ?? goalDrivingMode());

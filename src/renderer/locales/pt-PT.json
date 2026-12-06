@@ -1616,6 +1616,7 @@
   "No API key is configured for the continuation provider. Add one in Settings, or select the ChatGPT continuation source.": "Não há uma chave API configurada para o fornecedor de continuação. Adicione uma nas Definições ou selecione o ChatGPT como origem da continuação.",
   "Loop did not continue after this reply: no local tool call was recorded for it. Answer any question, or check the tool connection; Loop stays on.": "O Loop não continuou após esta resposta: não foi registada nenhuma chamada a uma ferramenta local. Responda a qualquer pergunta ou verifique a ligação às ferramentas; o Loop continua ativo.",
   "No recorded conversation is available to continue. Send a task first.": "Não há nenhuma conversa registada para continuar. Envie primeiro uma tarefa.",
+  "Enter the task in Goal/Loop. Include the file path in the instructions if the executor needs it.": "Escreva a tarefa no Goal/Loop. Inclua o caminho do ficheiro nas instruções se o agente que executa a tarefa precisar dele.",
   "No task was provided. Enter a task before starting Goal/Loop.": "Não foi indicada nenhuma tarefa. Escreva uma antes de iniciar o Goal/Loop.",
   "PDF exceeds the preview limit": "O PDF excede o limite de pré-visualização",
   "PDF page dimensions exceed the preview limit": "As dimensões da página PDF excedem o limite de pré-visualização",

@@ -1106,6 +1106,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "The provider response exceeded the size limit. Choose another continuation model or ask for shorter replies."
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "Enter the task in Goal/Loop. Include the file path in the instructions if the executor needs it."
+  },
   "content_goal_error_no_api_key": {
     "message": "No API key is configured for the continuation provider. Add one in Settings, or select the ChatGPT continuation source."
   },

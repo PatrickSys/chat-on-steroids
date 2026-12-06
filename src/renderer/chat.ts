@@ -3485,7 +3485,16 @@ function closeObjectiveEditor(): void {
   $<HTMLDetailsElement>('composerSettings').open = false;
   $('composerSettings').querySelector<HTMLElement>('summary')!.focus();
 }
+function showObjectivePathError(show: boolean): void {
+  const field = $('sessionObjective');
+  const error = $('sessionObjectiveError');
+  error.hidden = !show;
+  error.textContent = show ? localizedGoalError('goal_objective_path_only') : '';
+  if (show) field.setAttribute('aria-invalid', 'true');
+  else field.removeAttribute('aria-invalid');
+}
 function openObjectiveEditor(mode: 'goal' | 'loop' | null = null): void {
+  showObjectivePathError(false);
   const current = $<HTMLSelectElement>('chatAutomation').value;
   const next = mode && mode !== current ? mode : null;
   if (next && next !== $<HTMLSelectElement>('sessionObjectiveMode').value) {
@@ -10458,14 +10467,14 @@ export function initChat(next: Deps): void {
       if (id === selectedId && generation === selectionGeneration) void refreshSessionControls();
     }
   });
-  $('sessionObjective').addEventListener('input', () => { cancelGoalRequest(); goalIntentGeneration++; $('sessionObjective').dataset.edited = 'true'; delete $('sessionObjective').dataset.saved; paintTaskActions(); });
+  $('sessionObjective').addEventListener('input', () => { showObjectivePathError(false); cancelGoalRequest(); goalIntentGeneration++; $('sessionObjective').dataset.edited = 'true'; delete $('sessionObjective').dataset.saved; paintTaskActions(); });
   $('sessionObjectiveMode').addEventListener('change', () => { cancelGoalRequest(); goalIntentGeneration++; $('sessionObjective').dataset.edited = 'true'; delete $('sessionObjective').dataset.saved; paintTaskActions(); });
   for (const buttonId of ['saveSessionObjective'] as const) {
     $(buttonId).addEventListener('click', async () => {
       const id = selectedId;
       const objective = $<HTMLTextAreaElement>('sessionObjective');
       if (isPathOnlyGoalObjective(objective.value)) {
-        toast(t(goalErrorMessage('goal_objective_path_only')));
+        showObjectivePathError(true);
         return;
       }
       if (!id) {

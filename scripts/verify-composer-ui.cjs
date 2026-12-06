@@ -279,7 +279,18 @@ app.whenReady().then(async () => {
   await click('[data-edit-mode="loop"]');
   await check('Mode menu pencil opens the Loop editor without switching automation', `document.getElementById('chatAutomation').value==='goal'&&document.getElementById('sessionObjectiveMode').value==='loop'&&document.getElementById('composerSettings').open&&!document.getElementById('composerSettings').classList.contains('mode-picker')&&document.activeElement.id==='sessionObjective'`);
   await capture('editor');
+  await js(`(() => { const field = document.getElementById('sessionObjective'); field.value = '/fixture/task.md'; field.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+  await click('#saveSessionObjective');
+  await check('A bare path leaves the Goal/Loop editor open with its warning visible', `(() => {
+    const field = document.getElementById('sessionObjective'), warning = document.getElementById('sessionObjectiveError');
+    const box = warning.getBoundingClientRect();
+    return document.getElementById('composerSettings').open && field.getAttribute('aria-invalid') === 'true' &&
+      !warning.hidden && warning.textContent.includes('Goal/Loop') && box.width > 0 && box.height > 0 &&
+      document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === warning;
+  })()`);
+  await capture('editor-path-refusal');
   await js(`(()=>{const field=document.getElementById('sessionObjective');field.value='Keep refining the dashboard until every panel passes review.';field.dispatchEvent(new Event('input',{bubbles:true}))})()`); await pause(150);
+  await check('Editing the task clears the path warning', `document.getElementById('sessionObjectiveError').hidden && !document.getElementById('sessionObjective').hasAttribute('aria-invalid')`);
   await capture('editor-filled');
   // Round icon controls in the composer and the sidebar draw their glyph centered, measured on
   // real pixels like the settings pages' marks (a box can be centered while its glyph is not).

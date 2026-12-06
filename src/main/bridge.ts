@@ -13,6 +13,7 @@ import { messageReaction } from '../shared/message-reaction.js';
 import { browserControl } from './browser-control.js';
 import type { BrowserResult } from '../shared/browser-control.js';
 import { goalErrorKey, goalErrorMessage } from '../shared/goal-errors.js';
+import { isPathOnlyGoalObjective } from '../shared/goal.js';
 import { MAX_CHATGPT_MESSAGE_CHARS, userPromptText } from '../shared/user-prompt.js';
 import { CONVERSATION_DELETED } from '../shared/chat-error.js';
 import { prepareSessionPrompt } from './session/prompt.js';
@@ -3102,6 +3103,7 @@ function activateConversationGoalReply(id: string, active: boolean): Promise<boo
 async function saveConversationObjective(id: string, text: string, named: 'goal' | 'loop' | null,
   assertCurrent: () => Promise<void> = async () => undefined, from = 'the ChatGPT page') {
   await assertCurrent();
+  if (isPathOnlyGoalObjective(text)) throw new Error('goal_objective_path_only');
   if (goalWorkerChat(id)) throw new Error('goal_worker_chat');
   if (text.trim() && await conversationWasSuperseded(id)) throw new Error('conversation_superseded');
   if (text.trim() && isChatBlocked(id)) throw new Error('chat_blocked');
@@ -5677,6 +5679,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     try { return goalJson(res, 200, await saveConversationObjective(id, text, named), origin); }
     catch (error) {
       const reason = error instanceof Error ? error.message : 'goal_objective_not_durable';
+      if (reason === 'goal_objective_path_only') return goalJson(res, 422, { error: reason }, origin);
       const refused = ['goal_worker_chat', 'conversation_superseded', 'chat_blocked'].includes(reason);
       return goalJson(res, refused ? 409 : 503, { error: reason, ...(!refused ? { retryable: true } : {}) }, origin);
     }
@@ -5704,6 +5707,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
     const text = typeof body['text'] === 'string' ? body['text'] : '';
     if (!text.trim()) return goalJson(res, 400, { error: 'no_objective' }, origin);
+    if (isPathOnlyGoalObjective(text)) return goalJson(res, 422, { error: 'goal_objective_path_only' }, origin);
     const opening =
       body['mode'] === 'goal' || body['mode'] === 'loop' ? (body['mode'] as 'goal' | 'loop') : null;
     if (!(await goalKeyPresent(opening ?? goalModeFor()))) return goalJson(res, 409, { error: 'no_api_key' }, origin);

@@ -112,6 +112,7 @@ import {
   DEFAULT_GOAL_LOOP_SYSTEM_PROMPT,
   DEFAULT_GOAL_OBJECTIVE_SYSTEM_PROMPT,
   DEFAULT_GOAL_SYSTEM_PROMPT,
+  isPathOnlyGoalObjective,
   MAX_GOAL_SYSTEM_PROMPT_CHARS
 } from '../shared/goal.js';
 import { DEFAULT_HANDOFF_LENGTH, DEFAULT_HANDOFF_PROMPT, HANDOFF_LENGTHS, MAX_HANDOFF_PROMPT_CHARS, type HandoffLength } from '../shared/handoff.js';
@@ -10463,6 +10464,10 @@ export function initChat(next: Deps): void {
     $(buttonId).addEventListener('click', async () => {
       const id = selectedId;
       const objective = $<HTMLTextAreaElement>('sessionObjective');
+      if (isPathOnlyGoalObjective(objective.value)) {
+        toast(t(goalErrorMessage('goal_objective_path_only')));
+        return;
+      }
       if (!id) {
         const draft = objective.value, mode = $<HTMLSelectElement>('sessionObjectiveMode').value as 'goal' | 'loop';
         if (!draft.trim()) return;

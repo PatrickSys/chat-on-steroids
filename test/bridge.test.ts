@@ -8371,6 +8371,20 @@ describe('unattributed activity recovery', () => {
   /** The chat a pass was told to repair. */
   const chatOf = (repair: { conversationId: string } | null): string | null => repair?.conversationId ?? null;
 
+  it('keeps a diagnostic stall notice out of transport-error recovery', async () => {
+    await pair();
+    await events(OTHER, [{ kind: 'user_message', time: Date.now(), messageId: 'quiet-question', text: 'Work on this task.' },
+      openTurn('quiet-turn')]);
+    await events(OTHER, [{ kind: 'chat_error', time: Date.now(), turnId: 'quiet-turn',
+      text: 'No visible progress for ten minutes. The app could not confirm that this turn finished.', recoverable: false }]);
+    const session = (await findSessionByConversation(OTHER))!;
+    expect(await readEvents(session.id, { kinds: ['chat_error'] })).toEqual([
+      expect.objectContaining({ turnId: 'quiet-turn', recoverable: false })
+    ]);
+    expect(await maintenance()).toBeNull();
+    expect((await getSession(session.id))?.activeTurnId).toBe('quiet-turn');
+  });
+
   it('H2 records the machine reason and immediately offers the existing assistant-error episode', async () => {
     await pair();
     await events(OTHER, [{ kind: 'user_message', time: Date.now(), messageId: 'h2-question', text: 'Trabaja en esta tarea.' }, openTurn('h2-turn')]);
@@ -15005,7 +15019,8 @@ describe('the goal loop over the bridge', () => {
   });
 
   /** A missing page pickup gets a durable, visible stop instead of an endless reload loop. */
-  it('stops queued pickup after three persisted reload attempts and preserves the original input', async () => {
+  it.each(['success', 'changed', 'error'] as const)(
+    'stops queued pickup after three persisted attempts and preserves the original input (%s)', async outcome => {
     vi.useFakeTimers();
     const input = await import('../src/main/session/input.js');
     const { resetInputForTests, enqueueInput } = input;
@@ -15013,13 +15028,14 @@ describe('the goal loop over the bridge', () => {
     try {
       await writeDurableNow('session-input', []);
       await pair();
-      const chat = 'cafe0175-0000-4000-8000-000000000175';
+      const chat = randomUUID();
+      const inputId = randomUUID();
       await request('POST', '/events', { body: { conversationId: chat, events: [
         { kind: 'user_message', time: Date.now(), text: 'work', messageId: 'uncollected-user' },
         { kind: 'turn_start', time: Date.now(), turnId: 'uncollected-turn' }
       ] } });
       const session = (await findSessionByConversation(chat, { requireUnique: true }))!;
-      await enqueueInput({ id: 'abca0175-0000-4000-8000-000000000175', sessionId: session.id,
+      await enqueueInput({ id: inputId, sessionId: session.id,
         text: 'next step', mode: 'after-turn', dueAt: Date.now(), model: null, reasoningEffort: null });
       await vi.advanceTimersByTimeAsync(1);
       await request('POST', '/events', { body: { conversationId: chat, events: [
@@ -15027,21 +15043,29 @@ describe('the goal loop over the bridge', () => {
       ] } });
       await recordFinalForTest(chat, 'uncollected-turn');
 
-      // Reloaded on schedule and never collected, which is the whole case.
+      const acknowledge = async (repair: { token: string }) => {
+        expect((await request('POST', '/repairs/claim', { body: { token: repair.token } })).body.allowed).toBe(true);
+        const receipt = outcome === 'success'
+          ? `/status?repaired=${repair.token}&repairAction=reloaded`
+          : `/status?repairFailed=${repair.token}&repairAction=reloaded&why=${outcome}&detail=navigating`;
+        expect((await request('GET', receipt)).status).toBe(200);
+        expect((await request('GET', '/status')).body.repairs).toEqual([]);
+      };
+      // The saved schedule also owns attempts where the browser positively reports no action.
       for (const minutes of [2, 5]) {
         await vi.advanceTimersByTimeAsync(minutes * 60_000);
         await sweepStaleSwarm(Date.now());
         const repair = (await request('GET', '/status')).body.repairs?.[0];
         expect(repair).toMatchObject({ conversationId: chat, reason: 'goal' });
-        await request('GET', `/status?repaired=${repair.token}&repairAction=reloaded`);
+        await acknowledge(repair);
       }
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       await sweepStaleSwarm(Date.now());
       const third = (await request('GET', '/status')).body.repairs?.[0];
       expect(third).toMatchObject({ conversationId: chat, reason: 'goal' });
-      await request('GET', `/status?repaired=${third.token}&repairAction=reloaded`);
+      await acknowledge(third);
 
-      const row = (await input.listInputs()).find(entry => entry.id === 'abca0175-0000-4000-8000-000000000175');
+      const row = (await input.listInputs()).find(entry => entry.id === inputId);
       expect(row).toMatchObject({ text: 'next step', state: 'queued', pickupRecovery: { attempts: 3, stoppedAt: Date.now() } });
       expect((await sessionControlsFor(session.id)).recovery).toContainEqual({
         kind: 'pickup-stopped', deadline: Date.now(), attempts: 3, next: 'queue'
@@ -15255,7 +15279,8 @@ describe('the goal loop over the bridge', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it.each([false, true])('bounds Goal pickup at three reloads, including restored debt (%s)', async restored => {
+  it.each([false, true].flatMap(restored => [false, true].map(failed => ({ restored, failed }))))(
+    'bounds Goal pickup at three attempts (restored $restored, failed action $failed)', async ({ restored, failed }) => {
     vi.useFakeTimers();
     try {
       await pair();
@@ -15314,8 +15339,8 @@ describe('the goal loop over the bridge', () => {
       await vi.advanceTimersByTimeAsync(2 * 60_000 - 1_000);
       expect(await takeRepair()).toBeNull();
 
-      // Two minutes, then five and ten between retries. Each reload is confirmed the way the
-      // extension confirms it, so this measures three completed attempts, not an unclaimed offer.
+      // Two minutes, then five and ten between attempts. A positive report that the page
+      // changed before action must return to this same persisted budget, not refund it.
       const gaps = [1_000, 5 * 60_000, 10 * 60_000];
       for (const [index, gap] of gaps.entries()) {
         await vi.advanceTimersByTimeAsync(gap);
@@ -15330,8 +15355,13 @@ describe('the goal loop over the bridge', () => {
         expect((await request('POST', '/repairs/claim', { body: { token: handout!.token } })).body.allowed).toBe(true);
         expect((await request('GET', '/status')).body.repairs).toEqual([]);
         expect((await request('GET', '/status')).body.repairs).toEqual([]);
-        expect((await request('GET', `/status?repaired=${handout!.token}&repairAction=reloaded`)).status).toBe(200);
-        // No second reload is queued until the next persisted deadline.
+        const receipt = failed
+          ? `/status?repairFailed=${handout!.token}&repairAction=reloaded&why=changed&detail=navigating`
+          : `/status?repaired=${handout!.token}&repairAction=reloaded`;
+        expect((await request('GET', receipt)).status).toBe(200);
+        // A duplicate or late receipt cannot restart the spent attempt either.
+        expect((await request('GET', receipt)).status).toBe(200);
+        // No second action is queued until the next persisted deadline.
         expect(await takeRepair()).toBeNull();
       }
 

@@ -372,10 +372,11 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
   }
   async function rollbackCreatedTab(tabId, url, command) {
     try {
-      const targets = await chrome.debugger?.getTargets();
-      if (!targets || targets.some(target => target.tabId === tabId && target.attached)) return false;
       await authorize(command);
       const tab = await getTab(tabId);
+      // Check debugger custody after the bridge and tab lookups, just before removal.
+      const targets = await chrome.debugger?.getTargets();
+      if (!targets || targets.some(target => target.tabId === tabId && target.attached)) return false;
       if (!policy.write || command.epoch !== epoch || command.expiresAt <= Date.now() ||
           tab.active || tab.pinned || tabs.has(tabId) || protectedTab(tabId,tab.url,command.conversationId) ||
           (tab.pendingUrl || tab.url) !== url) return false;

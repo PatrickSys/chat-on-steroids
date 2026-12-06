@@ -3073,8 +3073,10 @@ identifies an attached tab; release removes the
 indicator and debugger without closing the page. Chrome's own permission/debugger UI remains.
 New tabs begin at their requested URL through `tabs.create`; debugger acquisition no longer
 precedes that navigation on a temporary `about:blank` page. Creation and attachment have separate
-receipts: `created: true` survives an `attachmentError`, retaining the same tab handle for inspection
-or deliberate attachment. A known attachment limit fails before creating a tab. The existing
+receipts: `created: true` survives an `attachmentError`. Rollback closes only the exact new tab
+after live authorization and tab and debugger checks. A tab that is active, pinned, protected,
+attached, or at a different destination stays open with its handle for inspection (`rolledBack: false`).
+A known attachment limit fails before creating a tab. The existing
 bounded readiness wait observes document commit, not completion of every subresource, and releases
 its listeners on closure. It never opens a replacement. Chrome answers no `Page.enable` on a tab it
 discarded (`status: unloaded` or `discarded: true`, #1568), so an explicit attach first reloads that

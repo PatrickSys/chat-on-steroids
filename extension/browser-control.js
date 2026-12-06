@@ -371,19 +371,31 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
     });
   }
   async function rollbackCreatedTab(tabId, url, command) {
+    let tabChanged = false;
+    const updated = (id, change) => {
+      if (id === tabId && (change.pinned !== undefined || change.url !== undefined || change.status === 'loading')) tabChanged = true;
+    };
+    const activated = info => { if (info.tabId === tabId) tabChanged = true; };
     try {
+      // Tab snapshots do not change while the bridge and debugger lookups are pending.
+      // Latch changes to this tab until the close decision, even if a change is undone.
+      chrome.tabs.onUpdated.addListener(updated);
+      chrome.tabs.onActivated.addListener(activated);
       await authorize(command);
       const tab = await getTab(tabId);
       // Check debugger custody after the bridge and tab lookups, just before removal.
       const targets = await chrome.debugger?.getTargets();
       if (!targets || targets.some(target => target.tabId === tabId && target.attached)) return false;
-      if (!policy.write || command.epoch !== epoch || command.expiresAt <= Date.now() ||
+      if (tabChanged || !policy.write || command.epoch !== epoch || command.expiresAt <= Date.now() ||
           tab.active || tab.pinned || tabs.has(tabId) || protectedTab(tabId,tab.url,command.conversationId) ||
           (tab.pendingUrl || tab.url) !== url) return false;
       await chrome.tabs.remove(tabId);
       return true;
     } catch (cause) {
       return /BROWSER_TAB_CLOSED|No tab with id|Invalid tab ID/i.test(cause?.message || '');
+    } finally {
+      chrome.tabs.onUpdated.removeListener(updated);
+      chrome.tabs.onActivated.removeListener(activated);
     }
   }
   async function owned(command) {

@@ -19,8 +19,8 @@ async function fixture(held: {tabId:number;owner:string}[] = []) {
   const chrome={
     storage:{session:{get:vi.fn(async()=>({cosBrowserControl:saved})),set:vi.fn(async()=>{})}},
     permissions:{contains:vi.fn(async()=>true)},
-    tabs:{get:vi.fn(async(id:number)=>{const tab=entries.get(id);if(!tab)throw new Error('No tab with id');return tab;}),
-      query:vi.fn(async()=>[...entries.values()]),onUpdated:event(),onRemoved:event(),
+    tabs:{get:vi.fn(async(id:number)=>{const tab=entries.get(id);if(!tab)throw new Error('No tab with id');return {...tab};}),
+      query:vi.fn(async()=>[...entries.values()]),onUpdated:event(),onRemoved:event(),onActivated:event(),
       create:vi.fn(async(args:{url:string;active:boolean;windowId?:number})=>{const tab={id:99,url:args.url,status:'complete',active:args.active,...(args.windowId===undefined?{}:{windowId:args.windowId})} as Tab;entries.set(99,tab);return tab;}),
       remove:vi.fn(async(id:number)=>{entries.delete(id);})},
     scripting:{executeScript:vi.fn(async()=>[])},
@@ -54,12 +54,16 @@ describe('browser creation and usable tab discovery',()=>{
     expect(result.error).toBeUndefined();
     expect(chrome.debugger.detach).not.toHaveBeenCalled();
     expect(chrome.debugger.sendCommand).not.toHaveBeenCalled();
+    expect(chrome.tabs.onUpdated.listeners.size).toBe(0);
+    expect(chrome.tabs.onActivated.listeners.size).toBe(0);
   });
 
-  it('checks debugger ownership only after rollback authorization completes', async () => {
-    const { chrome, control, command, transport } = await fixture();
+  it('leaves the created tab open if another debugger attaches during rollback authorization', async () => {
+    const { chrome, control, entries, command, transport } = await fixture();
     const authorization = faultGate();
     const check = transport.getMockImplementation()!;
+    let foreignAttached = false;
+    chrome.debugger.getTargets.mockImplementation(async () => foreignAttached ? [{ tabId: 99, attached: true }] : []);
     chrome.debugger.attach.mockImplementationOnce(async () => {
       transport.mockImplementationOnce(async () => {
         await authorization.hold();
@@ -70,12 +74,39 @@ describe('browser creation and usable tab discovery',()=>{
 
     const result = control.execute(command('new', { url: 'https://fixture.invalid/task' }));
     await authorization.entered;
-    const checkedWhileAwaitingAuthorization = chrome.debugger.getTargets.mock.calls.length;
+    foreignAttached = true;
     authorization.release();
-    expect(await result).toMatchObject({ value: { rolledBack: true } });
-    expect(checkedWhileAwaitingAuthorization).toBe(0);
-    expect(chrome.tabs.get.mock.invocationCallOrder.at(-1)).toBeLessThan(chrome.debugger.getTargets.mock.invocationCallOrder[0]!);
-    expect(chrome.debugger.getTargets).toHaveBeenCalledBefore(chrome.tabs.remove);
+    expect(await result).toMatchObject({ value: { created: true, attached: false, rolledBack: false } });
+    expect(entries.has(99)).toBe(true);
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(chrome.debugger.detach).not.toHaveBeenCalled();
+  });
+
+  it.each(['activated', 'pinned', 'navigated', 'loading a new destination'])('leaves the created tab open if it is %s during the debugger lookup', async change => {
+    const { chrome, control, entries, command } = await fixture();
+    chrome.debugger.attach.mockRejectedValueOnce(new Error('Debugger unavailable'));
+    chrome.debugger.getTargets.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      const tab = entries.get(99)!;
+      if (change === 'activated') {
+        tab.active = true;
+        chrome.tabs.onActivated.fire({ tabId: tab.id, windowId: 1 });
+      } else {
+        const update = change === 'pinned' ? { pinned: true }
+          : change === 'navigated' ? { url: 'https://fixture.invalid/other' }
+          : { status: 'loading' };
+        Object.assign(tab, update);
+        chrome.tabs.onUpdated.fire(tab.id, update, { ...tab });
+      }
+      return [];
+    });
+
+    const result = await control.execute(command('new', { url: 'https://fixture.invalid/task' }));
+    expect(result).toMatchObject({ value: { created: true, attached: false, rolledBack: false } });
+    expect(entries.has(99)).toBe(true);
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(chrome.tabs.onUpdated.listeners.size).toBe(0);
+    expect(chrome.tabs.onActivated.listeners.size).toBe(0);
   });
 
   it.each(['active','pinned','navigated','attached','revoked'] as const)('leaves the created tab open if it is %s when attachment fails',async reason=>{

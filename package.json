@@ -94,7 +94,7 @@
   "privateCarry": {
     "schema": 1,
     "id": "patrick-carry-20261105",
-    "upstream": "a3a5c79bd72d6d5a0cd99f248b4531c21a365d32",
+    "upstream": "eefe930bbc61ce2a13b703d7de6aeb3e14e2c512",
     "fixes": [
       "history-retry",
       "approval-safe",
@@ -106,6 +106,6 @@
       "durable-pickup-budget",
       "command-output-drain"
     ],
-    "builtFrom": "5869f8bb5988d447934dfd283aba22fea35bd372"
+    "builtFrom": "e24f820470a164d785441bea6a9b1fb4dd2f12e0"
   }
 }

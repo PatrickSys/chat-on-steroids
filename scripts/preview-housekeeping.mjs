@@ -10,7 +10,6 @@
  */
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { previewChatHousekeeping } from '../src/shared/housekeeping-preview.ts';
 
 function flags(argv) {

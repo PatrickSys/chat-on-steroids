@@ -18,6 +18,8 @@ const { runInCallContext, emptyEvidence } = await import('../src/main/mcp/call-c
 const { observeRequestCorrelation, resetCorrelationRegistryForTests } = await import('../src/main/session/correlation.js');
 const { guardDesktopTools } = await import('../src/main/mcp/desktop-caller.js');
 const { getLog } = await import('../src/main/logger.js');
+const { getConfig } = await import('../src/main/config.js');
+const { IDENTITY_RECOVERY_GUIDANCE } = await import('../src/main/mcp/identity-recovery-guidance.js');
 type CallContext = import('../src/main/mcp/call-context.js').CallContext;
 type SurfaceRegistrar = import('../src/main/mcp/kernel.js').SurfaceRegistrar;
 
@@ -39,6 +41,7 @@ beforeEach(() => { ui.desktopUnattributed = undefined; resetCorrelationRegistryF
 afterEach(() => { vi.useRealTimers(); });
 
 it('refuses a desktop call with no chat, even with Allow unattributed calls on, and touches nothing', async () => {
+  expect(getConfig().multiAgent.allowUnattributedCalls).toBe(true);
   const { call, ran } = guarded();
   const result = await call({});
   expect(ran).toEqual([]);
@@ -49,7 +52,22 @@ it('refuses a desktop call with no chat, even with Allow unattributed calls on, 
   // Some ChatGPT surfaces offer tools only through exec: never told to avoid it (#2004).
   expect(result.content[0]!.text).toContain('calling it from an exec step is fine');
   expect(result.content[0]!.text).not.toMatch(/not from inside a/);
+  // The refusal is operation-specific: it says how to restore exact identity without a
+  // replacement chat, and it still ran nothing.
+  expect(result.content[0]!.text).toContain(IDENTITY_RECOVERY_GUIDANCE);
+  expect(result.content[0]!.text).toContain('browser tools have separate permissions');
+  expect(result.content[0]!.text).toContain('use browser_tabs to find this exact conversation');
+  expect(result.content[0]!.text).toContain('never guess a conversation id or create a replacement conversation');
+  expect(result.content[0]!.text).toContain('an open tab alone does not prove ownership');
+  expect(result.content[0]!.text).toContain('reuse the returned tab id');
+  expect(result.content[0]!.text).toContain('retry only the refused operation');
   expect(getLog().some(entry => entry.message.includes('desktop: refused computer'))).toBe(true);
+
+  // Asking again from the same unknown caller is refused the same way: the text grants nothing.
+  const again = await call({});
+  expect(again.isError).toBe(true);
+  expect(again.content[0]!.text).toContain('DESKTOP_IDENTITY_REQUIRED');
+  expect(ran).toEqual([]);
 });
 
 it('runs a desktop call from a known chat at once', async () => {
@@ -76,6 +94,8 @@ it('refuses a request no page ever proves once the evidence window has passed', 
   await vi.advanceTimersByTimeAsync(20_001);
   const result = await pending;
   expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain('DESKTOP_IDENTITY_REQUIRED');
+  expect(result.content[0]!.text).toContain(IDENTITY_RECOVERY_GUIDANCE);
   expect(ran).toEqual([]);
   expect(getLog().some(entry => entry.message.includes('desktop: refused computer') && entry.message.includes('other-computer'))).toBe(true);
 });

@@ -31,6 +31,7 @@ import { lastToolCallAt, type ToolContext } from '../src/main/mcp/tools.js';
 import { publishPluginSurface, pluginRefreshStatuses, resetPluginRefreshForTests } from '../src/main/plugin-refresh.js';
 import { friendlyError } from '../src/main/mcp/kernel.js';
 import { serverInstructions } from '../src/main/mcp/instructions.js';
+import { IDENTITY_RECOVERY_GUIDANCE } from '../src/main/mcp/identity-recovery-guidance.js';
 import { SURFACE_LIST, surfaceDefinition, type SurfaceId } from '../src/main/mcp/surfaces.js';
 import {
   createSession,
@@ -4259,6 +4260,9 @@ describe('exec sessions belong to the chat that opened them', () => {
     expect(textOf(stranger)).toContain('This refusal concerns this process id, not Read-only mode');
     expect(textOf(stranger)).toContain('EXEC_SESSION_OWNER_MISMATCH');
     expect(textOf(stranger)).not.toContain('may already have delivered');
+    // Recovering identity cannot make another chat the owner, so no recovery steps here.
+    expect(textOf(stranger)).not.toContain(IDENTITY_RECOVERY_GUIDANCE);
+    expect(textOf(stranger)).not.toContain('use browser_tabs');
 
     // An unresolved request from another turn has no authority from the numeric id alone.
     // If exact proof never arrives, the bounded wait must still fail closed without sending
@@ -4272,6 +4276,10 @@ describe('exec sessions belong to the chat that opened them', () => {
     expect(textOf(unproven)).not.toContain('echo=unproven');
     expect(textOf(unproven)).toContain('EXEC_CALLER_UNIDENTIFIED');
     expect(textOf(unproven)).toContain('not Read-only mode');
+    expect(textOf(unproven)).toContain('No input was sent and no output was read');
+    // The refusal now explains how to restore exact identity, and still refuses.
+    expect(textOf(unproven)).toContain(IDENTITY_RECOVERY_GUIDANCE);
+    expect(textOf(unproven)).toContain('retry this same session_id once');
 
     // A later request from the same durable session can race the page proof for its exact
     // request id. The one call should recover when that proof arrives instead of making the
@@ -4293,6 +4301,11 @@ describe('exec sessions belong to the chat that opened them', () => {
     expect(lateProofResult).toBe('stored');
     expect(recovered.body.result?.isError).not.toBe(true);
     expect(textOf(recovered)).toContain('echo=anon');
+    // The refused writes never reached the process: the original session shows only its
+    // owner's input once identity is exact.
+    expect(textOf(recovered)).not.toContain('echo=stolen');
+    expect(textOf(recovered)).not.toContain('echo=unproven');
+    expect(textOf(recovered)).not.toContain(IDENTITY_RECOVERY_GUIDANCE);
 
 
     const owner = await asChat('wfr_execown_opener', 'write_stdin', {
@@ -4314,6 +4327,7 @@ describe('exec sessions belong to the chat that opened them', () => {
       const unknown = await asChat('wfr_exec_return_late', 'write_stdin', { session_id: 987001, chars: '' });
       expect(unknown.body.result?.isError).toBe(true);
       expect(textOf(unknown)).toContain('EXEC_CALLER_UNIDENTIFIED');
+      expect(textOf(unknown)).toContain(IDENTITY_RECOVERY_GUIDANCE);
       expect(prove('wfr_exec_return_late', 'exec-return-owner', source.id)).toBe('stored');
       const recovered = await asChat('wfr_exec_return_owner', 'read', { paths: ['/workspace/src/app.ts'] });
       expect(textOf(recovered)).toContain('Earlier write_stdin calls were refused');
@@ -4323,9 +4337,15 @@ describe('exec sessions belong to the chat that opened them', () => {
       expect(textOf(anonymous)).toContain('EXEC_SESSION_ANONYMOUS');
       expect(textOf(anonymous)).toContain('cannot adopt');
       expect(textOf(anonymous)).not.toContain('retry this same');
+      expect(anonymous.body.result?.isError).toBe(true);
+      expect(textOf(anonymous)).not.toContain(IDENTITY_RECOVERY_GUIDANCE);
+      expect(textOf(anonymous)).not.toContain('use browser_tabs');
       const absent = await asChat('wfr_exec_return_owner', 'write_stdin', { session_id: 987003, chars: '' });
       expect(textOf(absent)).toContain('EXEC_SESSION_UNAVAILABLE');
       expect(textOf(absent)).not.toContain('retry this same');
+      expect(absent.body.result?.isError).toBe(true);
+      expect(textOf(absent)).not.toContain(IDENTITY_RECOVERY_GUIDANCE);
+      expect(textOf(absent)).not.toContain('use browser_tabs');
       expect(textOf(await asChat('wfr_exec_return_owner', 'read', { paths: ['/workspace/src/app.ts'] })))
         .not.toContain('Identity recovered');
     } finally {

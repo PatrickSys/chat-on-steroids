@@ -6884,7 +6884,9 @@ apply here: with one ChatGPT account on several computers such a call can come f
 computer's chat. Only `ui.desktopUnattributed` (Settings row `#desktopUnattributed` under the control
 permission, macOS and Windows only; missing or damaged loads as off, with one log line for damaged;
 the settings merge treats missing and off as the same value) lets it run; turning it on counts as
-wider access in a settings import.
+wider access in a settings import. This refusal and `write_stdin`'s `EXEC_CALLER_UNIDENTIFIED` append
+the text-only `mcp/identity-recovery-guidance.ts` (find or open the exact chat tab once, let the
+extension prove identity, retry only the refused operation); ownership refusals never carry it.
 
 `computer/index.ts` owns native actions, capture frames/accessibility refs, batching and
 postconditions. Registrars own live capability checks. Windows `windows-api.ts` implements the

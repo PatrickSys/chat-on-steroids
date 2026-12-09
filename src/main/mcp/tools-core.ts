@@ -9,6 +9,7 @@ import { getConfig } from '../config.js';
 import { createHash } from 'node:crypto';
 import { checkAutomaticSend } from '../send-check.js';
 import { liveConnectorName } from './surfaces.js';
+import { IDENTITY_RECOVERY_GUIDANCE } from './identity-recovery-guidance.js';
 /**
  * The Core connector: reading, changing and running code on this PC.
  *
@@ -1158,7 +1159,9 @@ export function registerCoreTools(reg: SurfaceRegistrar): void {
               'different-owner': 'EXEC_SESSION_OWNER_MISMATCH: This process belongs to a different local session. Only its owning session can poll it or send input; use a process id returned to this session.'
             }[denied];
             const message = `write_stdin failed for session ${input.session_id}: ${reason} No input was sent and no output was read. This refusal concerns this process id, not Read-only mode or permission to edit files or launch other authorized work.`;
-            return denied === 'unidentified' ? failIdentity(message) : fail(message);
+            // Only the identity refusal carries recovery steps; ownership refusals cannot be
+            // changed by recovering identity.
+            return denied === 'unidentified' ? failIdentity(`${message} ${IDENTITY_RECOVERY_GUIDANCE}`) : fail(message);
           }
           // A worker can keep an interactive shell running after its Git worktree has been
           // replaced. Verify the exact current allocation before forwarding even empty polls:

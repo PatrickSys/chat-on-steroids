@@ -104,7 +104,8 @@
       "loop-no-tool-diagnostic",
       "silence-diagnostic-only",
       "durable-pickup-budget",
-      "command-output-drain"
+      "command-output-drain",
+      "identity-recovery-guidance"
     ],
     "builtFrom": "e24f820470a164d785441bea6a9b1fb4dd2f12e0"
   }

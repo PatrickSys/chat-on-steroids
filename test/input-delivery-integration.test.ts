@@ -2208,6 +2208,40 @@ it('preserves the current Goal controls when an old queued message carries a bar
   expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
 });
 
+it('fails only the tool input rows that carry a bare path as an automation objective', async () => {
+  for (const includeLoop of [true, false]) {
+    const conversationId = randomUUID();
+    const session = await createSession({ title: 'Mixed tool batch', conversationId });
+    await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
+    await goal.setGoalSwitchNow(conversationId, 'goal', true);
+    const switchBefore = goal.goalSwitchFor(conversationId);
+    const objectiveBefore = goal.goalObjectiveFor(conversationId);
+    const loopRow = await input.enqueueInput({
+      ...message(session.id, 'loop'), mode: 'auto', objective: 'Improve the release notes'
+    });
+    const goalRow = { ...loopRow, id: randomUUID(), automation: 'goal' as const, objective: '/fixture/task.md',
+      text: 'Old queued text', createdAt: loopRow.createdAt + 1 };
+    await writeDurableNow('session-input', includeLoop ? [loopRow, goalRow] : [goalRow]);
+    input.resetInputForTests();
+
+    const batch = await input.offerToolInput(session.id, conversationId, 'mixed-tool', 0);
+
+    expect(batch.messages).toHaveLength(includeLoop ? 1 : 0);
+    const rows = await input.listInputs();
+    expect(rows.find(row => row.id === goalRow.id)).toMatchObject({
+      state: 'failed', error: goalErrorMessage('goal_objective_path_only')
+    });
+    if (includeLoop) {
+      expect(rows.find(row => row.id === loopRow.id)?.state).toBe('tool');
+      expect(goal.goalSwitchFor(conversationId)).toEqual({ mode: 'loop', enabled: true, own: true, afterTurn: false });
+      expect(goal.goalObjectiveFor(conversationId)).toBe('Improve the release notes');
+    } else {
+      expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
+      expect(goal.goalObjectiveFor(conversationId)).toBe(objectiveBefore);
+    }
+  }
+});
+
 it('bounds an explicit next-tool delivery to four recorded images', async () => {
   const { default: sharp } = await import('sharp');
   const conversationId = randomUUID();

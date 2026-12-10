@@ -27,6 +27,8 @@ import { DEFAULT_HELPER_CHAT_MODEL, isAstraModel, isProModel } from '../../share
 import { inFlightToolCalls } from '../mcp/call-context.js';
 import { automaticPauseRefusal, automaticSendRefusal } from '../chats-at-once.js';
 import { automaticFinishEnabled, goalDrivingMode, consumeGoalReplyForInputNow } from '../goal.js';
+import { isPathOnlyGoalObjective } from '../../shared/goal.js';
+import { goalErrorMessage } from '../../shared/goal-errors.js';
 import { finishInstruction } from '../../shared/finish.js';
 import { CONVERSATION_DELETED } from '../../shared/chat-error.js';
 import { attachmentSchema, validateInputAttachments, normalizeInputAttachments } from './input-attachments.js';
@@ -2891,6 +2893,10 @@ export function offerToolInput(sessionId: string | null | undefined, conversatio
       // After-turn tasks own a future browser turn; they cannot block an explicit
       // Inject now message from the current tool response. Their own FIFO is unchanged.
       if ((entry.state === 'queued' && (entry.mode === 'finish' || entry.mode === 'auto')) || entry.state === 'tool') {
+        if (entry.state === 'queued' && (entry.automation === 'goal' || entry.automation === 'loop') &&
+            entry.objective !== undefined && isPathOnlyGoalObjective(entry.objective)) {
+          return { ...entry, state: 'failed', error: goalErrorMessage('goal_objective_path_only').slice(0, 200) };
+        }
         let prepared: InputEntry;
         try { prepared = await prepare({ ...entry, conversationId }); }
         catch (error) { return { ...entry, state: 'failed', error: (error as Error).message.slice(0, 200) }; }

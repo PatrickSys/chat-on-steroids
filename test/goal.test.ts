@@ -117,6 +117,12 @@ it.each([
   ['\\\\?\\C:\\fixture\\task.md', true],
   ['\\\\?\\UNC\\server\\share\\task.md', true],
   ['\\\\.\\C:\\fixture\\task.md', true],
+  ['\\\\?\\Volume{b75e2c83-0000-0000-0000-602f00000000}\\Test\\Foo.txt', true],
+  ['\\\\.\\volume{B75E2C83-0000-0000-0000-602F00000000}\\Test\\Foo.TXT', true],
+  ['Review \\\\?\\Volume{b75e2c83-0000-0000-0000-602f00000000}\\Test\\Foo.txt', false],
+  ['\\\\?\\Volume{b75e2c83-0000-0000-0000-602f00000000}\\Test\\Foo.exe', false],
+  ['\\\\?\\Volume{not-a-guid}\\Test\\Foo.txt', false],
+  ['\\\\.\\Volume{not-a-guid}\\Test\\Foo.txt', false],
   ['Review \\\\?\\C:\\fixture\\task.md', false],
   ['\\\\?\\C:\\fixture\\task.md and summarize it', false],
   ['\\\\?\\C:\\fixture\\task.exe', false]

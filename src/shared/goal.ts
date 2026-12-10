@@ -11,7 +11,9 @@ export function isPathOnlyGoalObjective(text: string): boolean {
   if (value.length > 4096) return false;
   const path = value
     .replace(/^[\\/]{2}[?.][\\/]UNC[\\/]/i, '\\\\')
-    .replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, '');
+    .replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, '')
+    .replace(/^[\\/]{2}[?.][\\/](?=Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}[\\/])/i, '\\\\');
+  if (/^[\\/]{2}[?.][\\/]Volume\{/i.test(path)) return false;
   if (/\.(?:txt|md|markdown)\s+\S|\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i.test(path)) return false;
   return /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path);
 }

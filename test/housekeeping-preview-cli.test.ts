@@ -18,11 +18,11 @@ const prime = {
   title: 'Old local title', origin: null
 };
 
-function preview(root: string) {
+function preview(root: string, rules = policy) {
   const text = execFileSync(process.execPath, [
     '--experimental-strip-types', 'scripts/preview-housekeeping.mjs',
     '--config', '-', '--sessions-root', root
-  ], { cwd: path.resolve(import.meta.dirname, '..'), input: policy, encoding: 'utf8' });
+  ], { cwd: path.resolve(import.meta.dirname, '..'), input: rules, encoding: 'utf8' });
   return JSON.parse(text);
 }
 
@@ -46,6 +46,32 @@ describe('read-only local housekeeping CLI', () => {
       expect(result.rows.find((r: { nativeSessionId: string }) => r.nativeSessionId === 'native-worker'))
         .toMatchObject({ status: 'ready', proposals: [{ archive: 'hold', move: 'hold_unobserved',
           title: 'WORKER - EXAMPLE AGENTS 6 EXECUTION - W2 - Review' }] });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('holds every native session that claims the same provider conversation', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'chatos-hk-shared-'));
+    try {
+      const conversationId = 'shared-fixture-chat';
+      for (const id of ['alpha', 'beta']) {
+        await native(root, id, { ...prime, id, conversationId, chatIds: [conversationId] });
+      }
+      await native(root, prime.id, prime);
+      const lanes = ['alpha', 'beta', prime.id].map(sessionId => ({
+        sessionId, stream: sessionId, mission: 'Execution', providerProject: 'Example'
+      }));
+      const observedTitles = { [conversationId]: 'Original title' };
+      const hold = (nativeSessionId: string) => ({
+        nativeSessionId, status: 'hold',
+        reasons: ['Several native sessions claim the same provider conversation; no safe rename']
+      });
+      const ready = { nativeSessionId: prime.id, status: 'ready', proposals: [{ conversationId: prime.conversationId }] };
+
+      expect(preview(root, JSON.stringify({ lanes, observedTitles }))).toMatchObject({
+        providerMutations: 0, proposedConversations: 1, rows: [hold('alpha'), hold('beta'), ready]
+      });
+      expect(preview(root, JSON.stringify({ lanes: lanes.filter(lane => lane.sessionId !== 'beta'), observedTitles })))
+        .toMatchObject({ providerMutations: 0, proposedConversations: 1, rows: [hold('alpha'), ready] });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 

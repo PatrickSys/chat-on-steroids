@@ -72,6 +72,8 @@ async function main() {
 
   const rows = [];
   const metas = new Map();
+  const firstOwnerByConversation = new Map();
+  const sessionsWithSharedChats = new Set();
   for (const id of ids) {
     let session;
     try { session = await readJson(path.join(root, id, 'meta.json')); }
@@ -91,6 +93,15 @@ async function main() {
       continue;
     }
     metas.set(id, session);
+    for (const conversationId of [session.conversationId, ...array(session.chatIds)]) {
+      if (typeof conversationId !== 'string' || !conversationId) continue;
+      const firstOwner = firstOwnerByConversation.get(conversationId);
+      if (firstOwner === undefined) firstOwnerByConversation.set(conversationId, id);
+      else if (firstOwner !== id) {
+        sessionsWithSharedChats.add(firstOwner);
+        sessionsWithSharedChats.add(id);
+      }
+    }
   }
   for (const lane of lanes) {
     if (!metas.has(lane.sessionId)) {
@@ -101,6 +112,11 @@ async function main() {
   for (const [id, session] of metas) {
     const from = session?.origin?.fromSessionId;
     if (!selected.has(session?.id) && !selected.has(from)) continue;
+    if (sessionsWithSharedChats.has(id)) {
+      rows.push({ nativeSessionId: id, status: 'hold',
+        reasons: ['Several native sessions claim the same provider conversation; no safe rename'] });
+      continue;
+    }
     const closeout = session?.origin?.kind === 'worker'
       ? workerCloseoutFor(sw, session.conversationId) : undefined;
     const preview = previewChatHousekeeping({

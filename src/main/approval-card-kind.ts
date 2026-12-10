@@ -88,7 +88,7 @@ function titleIndex(lines: readonly string[], names: readonly string[]): 0 | 1 |
  * ends in a question mark, or the second when the first is exactly one of the names (the app's header).
  * Any other first line (a warning, another app's name) leaves the card to a person, as does a title
  * that does not end in a question mark or does not say ChatGPT in front of the name. The name must stand
- * alone in the title (see `PLAIN_AFTER`), so "Chat On Steroids Core (Laptop)", "... — LAP-PACO2" and
+ * alone in the title (see `PLAIN_AFTER`), so "Chat On Steroids Core (Laptop)", "... — TEST-HOST-1" and
  * "... 2" never match. A word between ChatGPT and the name ("Allow ChatGPT to use My Chat On Steroids
  * Core?") is not told apart.
  */

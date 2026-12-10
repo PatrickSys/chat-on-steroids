@@ -108,6 +108,12 @@ afterEach(() => {
 it.each([
   ['C:\\fixture\\task.md', true],
   ['\\\\server\\share\\task.md', true],
+  ['C:\\My Documents\\task notes.md', true],
+  ['/home/me/my notes/task.md', true],
+  ['/tmp/input.md then update /tmp/output.md', false],
+  ['/tmp/input.md and summarize it', false],
+  ['"/tmp/input.md" then update /tmp/output.md', false],
+  ['/tmp/source /tmp/output.md', false],
   ['\\\\?\\C:\\fixture\\task.md', true],
   ['\\\\?\\UNC\\server\\share\\task.md', true],
   ['\\\\.\\C:\\fixture\\task.md', true],

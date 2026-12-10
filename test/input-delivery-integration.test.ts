@@ -2163,6 +2163,14 @@ it.each(['goal', 'loop'] as const)('refuses an ordinary %s send with a bare path
   expect(await send({ ...payload, objective: `Review the instructions in ${objective}` })).toMatchObject({ ok: true });
 });
 
+it('queues a Goal objective that names two paths with instructions between them', async () => {
+  const session = await createSession({ title: 'Send with two paths', conversationId: randomUUID() });
+  const payload = { ...message(session.id, 'goal'), objective: '/tmp/input.md then update /tmp/output.md' };
+
+  expect(await handlers.get('sessions:send')!(null, payload)).toMatchObject({ ok: true });
+  expect(await input.listInputs()).toContainEqual(expect.objectContaining({ id: payload.id }));
+});
+
 it('queues an ordinary send with Goal off and a saved bare path', async () => {
   const conversationId = randomUUID();
   const session = await createSession({ title: 'Send with Goal off', conversationId });

@@ -1,13 +1,18 @@
 /** Maximum editable Goal instruction size accepted by config and renderer IPC. */
 export const MAX_GOAL_SYSTEM_PROMPT_CHARS = 20_000;
 
-/** A bare absolute text-file path supplies no instructions to the Goal/Loop helper. */
+/**
+ * A bare Goal/Loop objective is one absolute text-file path, which may contain spaces.
+ * A text-file extension followed by whitespace and more text, or whitespace followed
+ * by another absolute path root, makes the objective instructions.
+ */
 export function isPathOnlyGoalObjective(text: string): boolean {
   const value = text.trim().replace(/^(["'])(.*)\1$/, '$2');
   if (value.length > 4096) return false;
   const path = value
     .replace(/^[\\/]{2}[?.][\\/]UNC[\\/]/i, '\\\\')
     .replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, '');
+  if (/\.(?:txt|md|markdown)\s+\S|\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i.test(path)) return false;
   return /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path);
 }
 

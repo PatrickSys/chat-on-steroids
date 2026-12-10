@@ -49,6 +49,37 @@ describe('read-only local housekeeping CLI', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
+  it('holds malformed lanes while previewing valid lanes', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'chatos-hk-lanes-'));
+    try {
+      await native(root, prime.id, prime);
+      await native(root, 'native-bad', {
+        ...prime, id: 'native-bad', conversationId: 'bad-current', chatIds: ['bad-current']
+      });
+      const { lanes } = JSON.parse(policy);
+      const badLane = { sessionId: 'native-bad', mission: 'Execution', providerProject: 'Example' };
+      const ready = { nativeSessionId: prime.id, status: 'ready', proposals: [{ conversationId: prime.conversationId }] };
+      const hold = { nativeSessionId: 'native-bad', status: 'hold' };
+      const missingStream = preview(root, JSON.stringify({ lanes: [...lanes, badLane] }));
+      expect(missingStream).toMatchObject({ proposedConversations: 1, rows: [
+        { ...hold, reasons: ['Invalid lane stream, mission or target Project name'] }, ready
+      ] });
+      expect(missingStream.rows[0].proposals).toBeUndefined();
+
+      const badWorkerStream = { ...badLane, stream: 'Example', workerStream: null };
+      const result = preview(root, JSON.stringify({ lanes: [...lanes, badWorkerStream] }));
+      expect(result).toMatchObject({ proposedConversations: 1, rows: [
+        { ...hold, reasons: ['Invalid worker stream name'] }, ready
+      ] });
+      expect(result.rows[0].proposals).toBeUndefined();
+
+      for (const lane of [null, { sessionId: 7 }, { stream: 'Example' }]) {
+        expect(() => preview(root, JSON.stringify({ lanes: [...lanes, lane] })))
+          .toThrow('Policy lane entries must be objects with a string sessionId');
+      }
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('holds every native session that claims the same provider conversation', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'chatos-hk-shared-'));
     try {

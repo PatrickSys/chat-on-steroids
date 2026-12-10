@@ -64,6 +64,8 @@ async function main() {
   if (!Array.isArray(policy.lanes) || !policy.lanes.length || policy.lanes.length > 60)
     throw new Error('Policy must contain 1–60 explicit native-session lane rules');
   const lanes = policy.lanes;
+  if (lanes.some(lane => !lane || typeof lane !== 'object' || typeof lane.sessionId !== 'string'))
+    throw new Error('Policy lane entries must be objects with a string sessionId');
   const selected = configuredLaneIds(lanes);
   const root = path.resolve(args['--sessions-root']);
   const sw = args['--swarm'] ? await readJson(args['--swarm']) : null;

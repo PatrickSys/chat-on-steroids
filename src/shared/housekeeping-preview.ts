@@ -56,7 +56,8 @@ export type HousekeepingPreview =
   | { status: 'hold'; reasons: readonly string[]; proposals: readonly [] }
   | { status: 'ready'; reasons: readonly []; proposals: readonly HousekeepingProposal[] };
 
-function label(value: string, max: number): string | null {
+function label(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
   const text = value.replace(/\s+/g, ' ').trim();
   // Keep mission/component names explicit. A task transcript or arbitrary markup must never
   // become a provider title merely because it occurs inside worker-origin.task.
@@ -146,6 +147,9 @@ export function previewChatHousekeeping(input: HousekeepingPreviewInput): Housek
   const project = label(lane.providerProject, 120);
   if (!stream || !mission || !project) {
     return { status: 'hold', reasons: ['Invalid lane stream, mission or target Project name'], proposals: [] };
+  }
+  if (lane.workerStream !== undefined && typeof lane.workerStream !== 'string') {
+    return { status: 'hold', reasons: ['Invalid worker stream name'], proposals: [] };
   }
 
   if (isWorker) {

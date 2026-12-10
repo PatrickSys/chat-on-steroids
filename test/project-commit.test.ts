@@ -119,7 +119,8 @@ async function gatedPlainCommit(root: string): Promise<{ reached: boolean; finis
     finish: async () => { await fs.writeFile(release, 'release'); return result; } };
 }
 
-describe('commit', () => {
+// Each test here drives many real git processes; process start on a busy Windows machine can take seconds.
+describe('commit', { timeout: 180_000 }, () => {
   it('commits exactly the chosen changes with the message as written, and leaves the others', async () => {
     const { root, id } = await project();
     await change(root);
@@ -836,7 +837,7 @@ describe('commit', () => {
   });
 });
 
-describe('push', () => {
+describe('push', { timeout: 180_000 }, () => {
   it('pushes a new branch and tracks it, then pushes plainly', async () => {
     const { root, id, origin } = await project();
     await change(root);
@@ -905,7 +906,7 @@ describe('push', () => {
   });
 });
 
-describe('the repository on GitHub', () => {
+describe('the repository on GitHub', { timeout: 180_000 }, () => {
   it.each([
     ['https://github.com/octo/app.git', { owner: 'octo', repo: 'app' }],
     ['https://github.com/octo/app', { owner: 'octo', repo: 'app' }],
@@ -918,7 +919,7 @@ describe('the repository on GitHub', () => {
   ])('reads %s', (url, expected) => expect(githubRepository(url)).toEqual(expected));
 });
 
-describe('state and pull requests', () => {
+describe('state and pull requests', { timeout: 180_000 }, () => {
   async function onGitHub(): Promise<{ root: string; id: string }> {
     // Fetches name GitHub; pushes still go to the local bare repository.
     const made = await project();

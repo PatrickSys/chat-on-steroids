@@ -381,6 +381,8 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
       // Latch changes to this tab until the close decision, even if a change is undone.
       chrome.tabs.onUpdated.addListener(updated);
       chrome.tabs.onActivated.addListener(activated);
+      // Check for closure first, then refresh the tab snapshot after authorization.
+      await getTab(tabId);
       await authorize(command);
       const tab = await getTab(tabId);
       // Check debugger custody after the bridge and tab lookups, just before removal.
@@ -795,7 +797,8 @@ export function createBrowserControl(chrome, transport, protectedTab = () => fal
           const value = await attach(tab.id,command);
           return {value:{...value,created:true,navigationRequested:url,message:'Snapshot this tab to inspect the current destination.'}};
         } catch (cause) {
-          const rolledBack = await rollbackCreatedTab(tab.id,url,command);
+          const rolledBack = /^BROWSER_TAB_CLOSED:/.test(cause?.message || '') ||
+            await rollbackCreatedTab(tab.id,url,command);
           return {value:{tabId:handle(tab.id),created:true,attached:false,rolledBack,navigationRequested:url,attachmentError:cut(cause?.message || cause,1000),
             message:rolledBack
               ? 'Attachment failed and the new tab is closed. Review the attachment error before retrying.'

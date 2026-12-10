@@ -238,6 +238,32 @@ describe('browser creation and usable tab discovery',()=>{
     expect(chrome.tabs.onRemoved.listeners.size).toBe(0);
   });
 
+  it('reports an already-closed new tab as rolled back after pairing is revoked', async () => {
+    vi.useFakeTimers();
+    const { chrome, control, entries, command, revoke, transport } = await fixture();
+    chrome.tabs.create.mockImplementationOnce(async args => {
+      const tab = { id: 99, url: '', pendingUrl: args.url, status: 'loading', active: false };
+      entries.set(99, tab);
+      return tab;
+    });
+
+    const result = control.execute(command('new', { url: 'https://fixture.invalid/pending' }));
+    await vi.advanceTimersByTimeAsync(50);
+    transport.mockClear();
+    revoke();
+    entries.delete(99);
+    chrome.tabs.onRemoved.fire(99, {});
+    await vi.advanceTimersByTimeAsync(5001);
+
+    expect(await result).toMatchObject({ value: {
+      created: true, attached: false, rolledBack: true,
+      attachmentError: expect.stringContaining('BROWSER_TAB_CLOSED'),
+      message: expect.stringContaining('the new tab is closed')
+    } });
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
   it('rechecks current permission after creation before taking the debugger',async()=>{
     const {chrome,control,entries,command,revoke}=await fixture();
     chrome.tabs.create.mockImplementationOnce(async args=>{const tab={id:99,url:args.url,status:'complete',active:false};entries.set(99,tab);revoke();return tab;});

@@ -2163,6 +2163,28 @@ it.each(['goal', 'loop'] as const)('refuses an ordinary %s send with a bare path
   expect(await send({ ...payload, objective: `Review the instructions in ${objective}` })).toMatchObject({ ok: true });
 });
 
+it('queues an ordinary send with Goal off and a saved bare path', async () => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Send with Goal off', conversationId });
+  const objective = 'C:\\fixture\\task.md';
+  await goal.setGoalObjectiveNow(conversationId, objective);
+  const payload = { ...message(session.id, 'off'), mode: 'auto', text: 'Summarize the result', objective };
+
+  expect(await handlers.get('sessions:send')!(null, payload)).toMatchObject({ ok: true });
+  expect(await input.listInputs()).toContainEqual(expect.objectContaining({ id: payload.id }));
+});
+
+it('claims an old queued message with Goal off and a bare path', async () => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Queued message with Goal off', conversationId });
+  const row = await input.enqueueInput({
+    ...message(session.id, 'off'), mode: 'auto', text: 'Summarize the result', objective: '/fixture/task.md'
+  });
+
+  await expect(input.claimBrowserInput(row.id, 'off-document', conversationId, true)).resolves.toMatchObject({ id: row.id });
+  expect((await input.listInputs()).find(entry => entry.id === row.id)?.state).not.toBe('failed');
+});
+
 it('preserves the current Goal controls when an old queued message carries a bare path', async () => {
   const conversationId = randomUUID();
   const session = await createSession({ title: 'Queued objective', conversationId });

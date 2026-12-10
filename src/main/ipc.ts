@@ -2352,7 +2352,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
   handle('sessions:send', async (payload) => {
     // Where a message came from is main's to say: the window never marks one as from Telegram.
     const { via: _via, ...input } = inputArgs.parse(payload);
-    if (input.automation !== undefined) {
+    if (input.automation === 'goal' || input.automation === 'loop') {
       const objectiveError = desktopInputObjectiveError(input.objective);
       if (objectiveError) throw new Error(goalErrorMessage(objectiveError));
     }
@@ -3004,7 +3004,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
           : text;
     },
     applyAutomation: async (conversationId, automation, phase, objective, loopAfterTurn) => {
-      const objectiveError = desktopInputObjectiveError(objective);
+      const objectiveError = automation === 'off' ? undefined : desktopInputObjectiveError(objective);
       if (objectiveError) throw new Error(objectiveError);
       // This message supersedes the old final; never pick that old final up merely
       // because the composer enabled Goal for the next turn.

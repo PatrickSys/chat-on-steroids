@@ -105,6 +105,19 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+it.each([
+  ['C:\\fixture\\task.md', true],
+  ['\\\\server\\share\\task.md', true],
+  ['\\\\?\\C:\\fixture\\task.md', true],
+  ['\\\\?\\UNC\\server\\share\\task.md', true],
+  ['\\\\.\\C:\\fixture\\task.md', true],
+  ['Review \\\\?\\C:\\fixture\\task.md', false],
+  ['\\\\?\\C:\\fixture\\task.md and summarize it', false],
+  ['\\\\?\\C:\\fixture\\task.exe', false]
+])('classifies bare file paths in Goal objectives: %s', (objective, expected) => {
+  expect(prompts.isPathOnlyGoalObjective(objective)).toBe(expected);
+});
+
 it('accepts another chat while one acceptance is reading, and serializes the same chat', async () => {
   const store = await import('../src/main/session/store.js');
   const read = store.getSession;

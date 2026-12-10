@@ -4,7 +4,11 @@ export const MAX_GOAL_SYSTEM_PROMPT_CHARS = 20_000;
 /** A bare absolute text-file path supplies no instructions to the Goal/Loop helper. */
 export function isPathOnlyGoalObjective(text: string): boolean {
   const value = text.trim().replace(/^(["'])(.*)\1$/, '$2');
-  return value.length <= 4096 && /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(value);
+  if (value.length > 4096) return false;
+  const path = value
+    .replace(/^[\\/]{2}[?.][\\/]UNC[\\/]/i, '\\\\')
+    .replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, '');
+  return /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path);
 }
 
 /** Presentation of an existing continuation gate; never grants send authority. */

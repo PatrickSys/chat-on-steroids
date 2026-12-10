@@ -6053,11 +6053,158 @@ describe('delivering a bootstrap', () => {
     expect(continuationByToken(continuation)).toMatchObject({ state: 'committed', to: destination });
     expect((await getSession(sessionId))?.conversationId).toBe(destination);
     expect((await findSessionByConversation(destination))?.id).toBe(sessionId);
-    expect((await request('POST', '/events', { body: { conversationId: destination, events } })).body)
-      .toMatchObject({ sessionId, stored: 0 });
+    const otherToken = 'ffffffffffffffffffffffffffffffff';
+    const logged = new Set(getLog());
+    const mixed = await request('POST', '/events', { body: { conversationId: destination, events: [
+      ...events,
+      { kind: 'user_message', time: Date.now() + 1, messageId: 'other-resume-marker',
+        text: resumeBootstrapText('another marker', otherToken) }
+    ] } });
+    expect(mixed.body).toMatchObject({ sessionId, stored: 1 });
+    const decisions = getLog().filter(entry => !logged.has(entry) && entry.message.includes('journal resume recovery skipped'));
+    expect(decisions.map(entry => entry.message)).toEqual([
+      'bridge: journal resume recovery skipped — a different Resume token already recovered in this batch'
+    ]);
+    expect(decisions[0]?.message).not.toContain(otherToken);
+    expect(decisions[0]?.message).not.toContain(continuation);
     expect((await readEvents(sessionId, { kinds: ['user_message'] })).filter(
       (item) => item.kind === 'user_message' && item.messageId === 'journalled-resume-bootstrap'
     )).toHaveLength(1);
+  });
+
+  it.each(['lost checkpoint', 'failed receipt writes'] as const)(
+    'preserves the ACK receipt during Resume journal recovery (%s)', async mode => {
+      await pair();
+      const from = '92929292-1111-2222-3333-555555555565';
+      const destination = '92929292-1111-2222-3333-555555555566';
+      const brief = 'Recover the original session and acknowledge its command.';
+      const { sessionId, token } = await compactedSession(from, brief);
+      const command = queueResume(sessionId, token)!;
+      const client = 'resume-journal-owner';
+      await redeem(command.id, client);
+      expect((await request('POST', '/compact', {
+        body: { token, commandId: command.id, client, destinationAttempt: true }
+      })).body.allowed).toBe(true);
+      expect((await request('POST', '/compact', {
+        body: { token, commandId: command.id, client, destinationDispatch: true }
+      })).body.armed).toBe(true);
+
+      const durable = await import('../src/main/durable.js');
+      const write = durable.writeDurableNow;
+      let failWrites = mode === 'failed receipt writes';
+      const failure = vi.spyOn(durable, 'writeDurableNow').mockImplementation(async (name, value) => {
+        if (failWrites && name === 'bridge-commands') throw new Error('injected receipt write failure');
+        return write(name, value);
+      });
+      try {
+        if (failWrites) {
+          expect((await request('POST', '/compact', {
+            body: { token, conversationId: destination, destinationMessageId: 'native-journal-recovery' }
+          })).body).toMatchObject({ committed: true, conversationId: destination });
+        }
+        const text = resumeBootstrapText(brief + '\n\n' + SAMPLE_BRIEF, token);
+        const events = [{ kind: 'user_message', time: Date.now(), parentId: 'root',
+          messageId: failWrites ? 'alternate-journal-recovery' : 'native-journal-recovery', text }];
+        const deliver = () => request('POST', '/events', { body: { conversationId: destination, events } });
+        expect((await deliver()).body).toMatchObject({ sessionId, stored: 1 });
+        if (failWrites) {
+          expect(pendingCommands().some(entry => entry.id === command.id)).toBe(true);
+          failWrites = false;
+          expect((await deliver()).body).toMatchObject({ sessionId, stored: 0 });
+        }
+        expect(pendingCommands().some(entry => entry.id === command.id)).toBe(false);
+        expect((await readEvents(sessionId, { kinds: ['user_message'] })).filter(event =>
+          event.kind === 'user_message' && event.message.text === text).map(event =>
+          event.kind === 'user_message' && event.messageId)).toEqual(['native-journal-recovery']);
+
+        const ack = (patch = {}) => request('POST', '/commands/ack', {
+          body: { id: command.id, client, status: 'sent', conversationId: destination, ...patch }
+        });
+        expect((await ack({ client: 'different-page' })).status).toBe(409);
+        const first = await ack();
+        expect(first.status).toBe(200);
+        expect(first.body).toMatchObject({ final: true, committed: true, conversationId: destination });
+        expect((await ack()).body).toEqual(first.body);
+      } finally {
+        failure.mockRestore();
+      }
+    }
+  );
+
+  it('drains a committed Resume journal with another exact bootstrap ID and releases Goal', async ({ onTestFinished }) => {
+    await pair();
+    const from = '92929292-1111-2222-3333-555555555563';
+    const destination = '92929292-1111-2222-3333-555555555564';
+    const brief = 'continue the saved objective in the original local session';
+    const previous = getConfig();
+    await saveConfig({ ...previous, goal: { ...previous.goal, enabled: true, mode: 'goal' },
+      multiAgent: { ...previous.multiAgent, enabled: true, maxWorkers: 3, waitForSubAgents: false } });
+    const workers = Array.from({ length: 3 }, (_, index) => ({
+      task: `Worker task ${index + 1}`,
+      conversationId: `92929292-1111-2222-3333-55555555557${index}`
+    }));
+    const run = spawn({ caller: { conversationId: from }, workers });
+    workers.forEach((worker, index) =>
+      expect(bindConversation(`worker-${index + 1}`, worker.conversationId, run.runId)).toBe(true));
+    const { sessionId, token } = await compactedSession(from, brief);
+    onTestFinished(async () => { await setSessionAutomation(sessionId, 'off'); });
+    await setSessionObjective(sessionId, 'Keep working on the goal', 'goal');
+    expect(await claimContinuationNow(token, 'resume-with-two-observed-ids')).toBeTruthy();
+    expect((await beginContinuationDestinationSendNow(token))?.allowed).toBe(true);
+    expect(await dispatchContinuationDestinationSendNow(token)).toBe(true);
+    const binding = await request('POST', '/compact', { body: {
+      conversationId: destination, token, destinationMessageId: 'native-bootstrap'
+    } });
+    expect(binding.body).toMatchObject({ committed: true, conversationId: destination });
+    expect(agentInfoForOwnedConversation(destination)?.id).toBe(PRIME_ID);
+    expect(goalObjectiveFor(destination)).toBe('Keep working on the goal');
+    for (const worker of workers) finishAgent({ conversationId: worker.conversationId }, 'Finished.');
+    const turnId = 'g-resumed-answer';
+    const text = resumeBootstrapText(`${brief}\n\n${SAMPLE_BRIEF}`, token);
+    const at = Date.now();
+    const events = [
+      { kind: 'user_message', time: at, messageId: 'journal-bootstrap', parentId: 'root', text },
+      { kind: 'user_message', time: at, messageId: 'native-bootstrap', text },
+      { kind: 'turn_start', time: at + 1, turnId },
+      { kind: 'assistant_message', time: at + 2, turnId, messageId: 'resumed-final', text: 'Work remains.',
+        state: 'final', final: true, activeNow: true, goalEligible: true },
+      { kind: 'turn_end', time: at + 3, turnId, outcome: 'completed' }
+    ];
+    const deliver = () => request('POST', '/events', { body: { conversationId: destination, events } });
+    const admitted = await deliver();
+    expect(admitted.status).toBe(200);
+    expect(admitted.body).toMatchObject({ sessionId });
+    expect((await deliver()).status).toBe(200);
+    expect((await readEvents(sessionId, { kinds: ['user_message'] })).filter(event =>
+      event.kind === 'user_message' && event.message.text === text).map(event =>
+      event.kind === 'user_message' && event.messageId)).toEqual(['native-bootstrap']);
+    expect(continuationByToken(token)?.destinationSend).toMatchObject({
+      conversationId: destination, messageId: 'native-bootstrap'
+    });
+    expect(goalPendingReplyFor(destination)).toMatchObject({ turnId, replyId: 'resumed-final' });
+
+    // After commit, matching text alone must not replace the identity of a separate send.
+    const distinct = [
+      { messageId: 'later-identical-question', text, parentId: 'resumed-final' },
+      { messageId: 'with-image', text, parentId: 'root',
+        attachments: [{ id: 'test-image', name: 'image.png', mimeType: 'image/png', size: 12 }] },
+      { messageId: 'unknown-parent', text },
+      { messageId: 'root-new-send', text, parentId: 'root', authoredNow: true },
+      { messageId: 'root-edited-version', text, parentId: 'root', parentExact: true },
+      { messageId: 'edited-bootstrap', text: resumeBootstrapText(brief + ' (edited)', token), parentId: 'root' },
+      { messageId: 'short-bootstrap', text: resumeBootstrapText(brief, token), parentId: 'root' }
+    ];
+    expect((await request('POST', '/events', { body: { conversationId: destination,
+      events: distinct.map((event, i) => ({ kind: 'user_message', time: at + 4 + i, ...event }))
+    } })).body).toMatchObject({ sessionId, stored: distinct.length });
+    const saved = await readEvents(sessionId, { kinds: ['user_message'] });
+    expect(saved).toEqual(expect.arrayContaining(distinct.map(({ messageId }) =>
+      expect.objectContaining({ messageId }))));
+    expect(saved.find(event => event.kind === 'user_message' && event.messageId === 'native-bootstrap'))
+      .not.toHaveProperty('attachments');
+    expect(saved.find(event => event.kind === 'user_message' && event.messageId === 'with-image'))
+      .toHaveProperty('attachments', distinct[1]?.attachments);
+    expect(continuationByToken(token)?.destinationSend).toMatchObject({ messageId: 'native-bootstrap' });
   });
 
   it('does not recover a resume from a forged or edited bootstrap even when its token matches', async () => {
@@ -6108,6 +6255,95 @@ describe('delivering a bootstrap', () => {
     expect(observed.status).toBe(200);
     expect(observed.body).toMatchObject({ stored: 1, sessionId });
     expect((await getSession(sessionId))?.conversationId).toBe(destination);
+  });
+
+  it('repairs a partial Resume commit from journal replay when the completion write and ACK were lost', async () => {
+    await pair();
+    const from = '92929292-1111-2222-3333-555555555583';
+    const destination = '92929292-1111-2222-3333-555555555584';
+    const foreign = '92929292-1111-2222-3333-555555555585';
+    const brief = 'continue only in the destination that owns the committed session';
+    const { sessionId, token } = await compactedSession(from, brief);
+    setGoalObjective(from, 'Original source goal');
+    expect(await claimContinuationNow(token, 'partial-commit-page')).toBeTruthy();
+    expect((await beginContinuationDestinationSendNow(token))?.allowed).toBe(true);
+    expect(await dispatchContinuationDestinationSendNow(token)).toBe(true);
+
+    const durable = await import('../src/main/durable.js');
+    const write = durable.writeDurableNow;
+    const failed = vi.spyOn(durable, 'writeDurableNow').mockImplementation(async (name, value) => {
+      if (name === CONTINUATIONS_STATE && (value as ContinuationSnapshot).entries.some(
+        entry => entry.token === token && entry.state === 'committed'
+      )) throw new Error('test completion record write failed');
+      return write(name, value);
+    });
+    try {
+      const checkpoint = await request('POST', '/compact', { body: {
+        conversationId: destination, token, destinationMessageId: 'native-partial-resume'
+      } });
+      expect(checkpoint.body).toMatchObject({ committed: true, conversationId: destination });
+      expect((await getSession(sessionId))?.conversationId).toBe(destination);
+      expect(continuationByToken(token)).toMatchObject({
+        state: 'committing', to: destination, destinationSend: { state: 'sent', messageId: 'native-partial-resume' }
+      });
+    } finally {
+      failed.mockRestore();
+    }
+
+    // The command ACK never arrives. Only the exact bootstrap and later events are replayed.
+    const events = [
+      { kind: 'user_message', time: Date.now(), messageId: 'journal-partial-resume', parentId: 'root',
+        text: resumeBootstrapText(`${brief}\n\n${SAMPLE_BRIEF}`, token) },
+      { kind: 'user_message', time: Date.now() + 1, messageId: 'next-resumed-question', text: 'Keep going.' }
+    ];
+    const replay = (conversationId: string) => request('POST', '/events', { body: { conversationId, events } });
+    expect((await replay(foreign)).status).toBe(503);
+    expect(await findSessionByConversation(foreign)).toBeNull();
+    expect(continuationByToken(token)?.state).toBe('committing');
+
+    const liveTurn = { turnId: 'g-running-during-repair', time: Date.now() };
+    expect((await request('POST', '/events', { body: {
+      conversationId: destination, events: [{ kind: 'turn_start', ...liveTurn }]
+    } })).status).toBe(200);
+    const live = () => liveConversations().find(row => row.conversationId === destination);
+    const working = { generating: true, activeTurnId: liveTurn.turnId, activeTurnStartedAt: liveTurn.time };
+    expect(live()).toMatchObject(working);
+
+    expect(goalObjectiveFor(from)).toBe('');
+    expect(goalObjectiveFor(destination)).toBe('Original source goal');
+    const gate = faultGate();
+    const objective = 'Finish the revised goal in the replacement chat';
+    const pauseSave = vi.spyOn(durable, 'writeDurableNow').mockImplementation(async (name, value) => {
+      if (name === GOAL_OBJECTIVES_STATE) await gate.hold();
+      return write(name, value);
+    });
+    const saving = request('POST', '/goal/objective', { body: { conversationId: destination, text: objective } });
+    try {
+      await Promise.race([gate.entered, saving.then(() => { throw new Error('Goal save did not reach its write'); })]);
+      const recovered = await replay(destination);
+      expect(recovered.status).toBe(200);
+      expect(recovered.body).toMatchObject({ sessionId, stored: 2 });
+      expect(live()).toMatchObject(working);
+    } finally {
+      gate.release();
+      await saving;
+      pauseSave.mockRestore();
+    }
+    expect((await saving).status).toBe(200);
+    expect(goalObjectiveFor(destination)).toBe(objective);
+    const disk = await readDurable<{ objectives: Array<{ conversationId: string; objective: string }> }>(GOAL_OBJECTIVES_STATE);
+    expect(disk?.objectives.filter(row => row.conversationId === from || row.conversationId === destination))
+      .toEqual([{ conversationId: destination, objective }]);
+    expect(continuationByToken(token)).toMatchObject({
+      state: 'committed', to: destination, destinationSend: { state: 'sent', messageId: 'native-partial-resume' }
+    });
+    expect((await replay(destination)).body).toMatchObject({ sessionId, stored: 0 });
+    const saved = await readEvents(sessionId, { kinds: ['user_message'] });
+    expect(saved).toEqual(expect.arrayContaining([
+      expect.objectContaining({ messageId: 'native-partial-resume' }),
+      expect.objectContaining({ messageId: 'next-resumed-question' })
+    ]));
+    expect(saved).not.toContainEqual(expect.objectContaining({ messageId: 'journal-partial-resume' }));
   });
 
   it('refuses journal-based reassignment if the marked replacement chat is already owned', async () => {
@@ -18762,6 +18998,73 @@ describe('the goal loop over the bridge', () => {
    * hand. The mode the goal was written in is now pinned as that chat's own switch, in the
    * same request, so nothing between the save and the first draft can answer it differently.
    */
+  it.each([GOAL_OBJECTIVES_STATE, GOAL_REPLIES_STATE, GOAL_SWITCHES_STATE, 'stage', 'observation', 'persistent objective', 'stale switch', 'controls snapshot'])('reconciles named Goal save: %s', async state => {
+    await pair();
+    const chat = 'cafe0022-0000-4000-8000-000000000322';
+    const goal = await import('../src/main/goal.js');
+    await goal.setGoalSwitchNow(chat, 'goal', true);
+    await request('POST', '/events', { body: { conversationId: chat, events: [
+      { kind: 'user_message', time: Date.now(), text: 'finish the port', messageId: 'named-save-user' },
+      { kind: 'turn_start', time: Date.now(), turnId: 'named-save-turn' },
+      { kind: 'turn_end', time: Date.now(), turnId: 'named-save-turn', outcome: 'completed' },
+      { kind: 'assistant_message', time: Date.now(), messageId: 'named-save-final', turnId: 'named-save-turn', text: 'First pass complete.', state: 'final', final: true, goalEligible: true, activeNow: true }
+    ] } });
+    expect(goal.goalPendingReplyFor(chat)).not.toBeNull();
+    await goal.setGoalObjectiveNow(chat, 'Old objective');
+    if (state === 'stale switch' || state === 'controls snapshot') {
+      const session = (await findSessionByConversation(chat))!;
+      const token = await goal.beginNamedGoalSave(chat, 'loop');
+      const sw = goal.setGoalSwitchNow, read = sessionStoreModule.getSession;
+      const heard = vi.fn(), unlisten = (await import('../src/main/bridge.js')).onSessionAutomationChange(heard);
+      const mocked = state === 'stale switch' ? vi.spyOn(goal, 'setGoalSwitchNow').mockImplementationOnce(async (...args) => {
+        const receipt = await sw(...args); expect((await request('POST', '/goal/objective', { body: { conversationId: chat, text: 'New objective', mode: 'loop' } })).status).toBe(200); return receipt;
+      }) : vi.spyOn(sessionStoreModule, 'getSession').mockImplementationOnce(read).mockImplementationOnce(read).mockImplementationOnce(async id => { await goal.commitNamedGoalSave(chat, token, true); return read(id); });
+      try {
+        expect((await (state === 'stale switch' ? setSessionAutomation(session.id, 'goal') : sessionControlsFor(session.id))).automation).toBe('loop');
+        expect(goal.goalPendingReplyFor(chat)).not.toBeNull();
+        expect(heard).not.toHaveBeenCalled();
+      } finally { mocked.mockRestore(); unlisten(); }
+      return;
+    }
+    const fs = (await import('node:fs')).promises, rename = fs.rename.bind(fs);
+    let switchWrites = 0, failed = false;
+    const fault = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      const target = String(to);
+      if (target.endsWith(GOAL_SWITCHES_STATE + '.json')) switchWrites++;
+      if (state === 'persistent objective' && target.endsWith(GOAL_OBJECTIVES_STATE + '.json')) { failed = true; throw new Error('disk failure'); }
+      if (!failed && target.endsWith((state === 'stage' ? GOAL_SWITCHES_STATE : state) + '.json') && (state !== GOAL_SWITCHES_STATE || switchWrites === 2)) {
+        failed = true;
+        expect(goal.goalArmedFor(chat)).toBe(false);
+        throw new Error('injected named-save write failure');
+      }
+      return rename(from, to);
+    });
+    let busy: Promise<unknown> | undefined;
+    try {
+      if (state === 'observation') {
+        heldRecording.conversationId = randomUUID();
+        busy = request('POST', '/events', { body: { conversationId: heldRecording.conversationId, events: [{ kind: 'progress', time: Date.now(), turnId: 'other-turn', text: 'Working' }] } });
+        await vi.waitFor(() => expect(heldRecording.release).not.toBeNull(), { timeout: 10_000 });
+      }
+      const saved = await request('POST', '/goal/objective', { body: { conversationId: chat, text: 'New objective', mode: 'goal' } });
+      if (state !== 'observation') expect(failed).toBe(true);
+      expect(saved.status).toBe(503);
+      if (state === 'observation') expect(saved.body).toMatchObject({ error: 'goal_ticket_not_durable', retryable: true });
+      expect(goal.goalArmedFor(chat)).toBe(false);
+      expect(goal.automaticFinishEnabled(chat)).toBe(false);
+      expect(await readDurable(GOAL_SWITCHES_STATE)).toMatchObject({
+        switches: expect.arrayContaining([expect.objectContaining({ conversationId: chat, enabled: false, pendingObjective: expect.any(String) })])
+      });
+    } finally {
+      fault.mockRestore(); heldRecording.release?.(); heldRecording.conversationId = null; heldRecording.release = null;
+      await busy;
+    }
+    const retried = await request('POST', '/goal/objective', { body: { conversationId: chat, text: 'New objective', mode: 'goal' } });
+    expect(retried.status).toBe(200);
+    expect(goal.goalArmedFor(chat)).toBe(true);
+    expect(goal.goalObjectiveFor(chat)).toBe('New objective');
+  });
+
   it('pins the mode a goal was written in as that chat’s own switch', async () => {
     await pair();
     const chat = 'cafe0022-0000-4000-8000-000000000022';

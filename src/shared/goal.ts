@@ -3,9 +3,9 @@ export const MAX_GOAL_SYSTEM_PROMPT_CHARS = 20_000;
 
 /**
  * A bare Goal/Loop objective is one absolute text-file path, which may contain spaces.
- * A text-file extension followed by whitespace and more text, or whitespace followed
- * by another absolute path root, makes the objective instructions.
- * Fully quoting the path disables only the extension-based prose check.
+ * Unquoted, whitespace before an absolute root or an extension followed by whitespace
+ * and more text signals instructions, while fully quoted only an extension followed by
+ * whitespace and an absolute root signals instructions.
  */
 export function isPathOnlyGoalObjective(text: string): boolean {
   const trimmed = text.trim();
@@ -19,7 +19,10 @@ export function isPathOnlyGoalObjective(text: string): boolean {
     .replace(/^[\\/]{2}[?.][\\/](?=Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}[\\/])/i, '\\\\');
   if (/^[\\/]{2}[?.][\\/]Volume\{/i.test(path)) return false;
   if (!fullyQuoted && /\.(?:txt|md|markdown)\s+\S/i.test(path)) return false;
-  if (/\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i.test(path)) return false;
+  const secondPath = fullyQuoted
+    ? /\.(?:txt|md|markdown)\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i
+    : /\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i;
+  if (secondPath.test(path)) return false;
   return /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path);
 }
 

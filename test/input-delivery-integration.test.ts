@@ -2163,6 +2163,21 @@ it.each(['goal', 'loop'] as const)('refuses an ordinary %s send with a bare path
   expect(await send({ ...payload, objective: `Review the instructions in ${objective}` })).toMatchObject({ ok: true });
 });
 
+it('refuses quoted Goal path components ending in a space and queues quoted path pairs', async () => {
+  const session = await createSession({ title: 'Send with quoted paths', conversationId: randomUUID() });
+  const send = handlers.get('sessions:send')!;
+
+  for (const objective of ['"/fixture/team /release.md"', '"C:/fixture/team /release.md"']) {
+    const payload = { ...message(session.id, 'goal'), objective };
+    expect(await send(null, payload)).toEqual({ ok: false, error: goalErrorMessage('goal_objective_path_only') });
+    expect((await input.listInputs()).some(row => row.id === payload.id)).toBe(false);
+  }
+
+  const payload = { ...message(session.id, 'goal'), objective: '"/fixture/input.md /fixture/output.md"' };
+  expect(await send(null, payload)).toMatchObject({ ok: true });
+  expect(await input.listInputs()).toContainEqual(expect.objectContaining({ id: payload.id }));
+});
+
 it('queues a Goal objective that names two paths with instructions between them', async () => {
   const session = await createSession({ title: 'Send with two paths', conversationId: randomUUID() });
   const payload = { ...message(session.id, 'goal'), objective: '/tmp/input.md then update /tmp/output.md' };

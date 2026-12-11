@@ -3,9 +3,6 @@ export const MAX_GOAL_SYSTEM_PROMPT_CHARS = 20_000;
 
 /**
  * A bare Goal/Loop objective is one absolute text-file path, which may contain spaces.
- * Unquoted, whitespace before an absolute root or an extension followed by whitespace
- * and more text signals instructions, while fully quoted only an extension followed by
- * whitespace and an absolute root signals instructions.
  */
 export function isPathOnlyGoalObjective(text: string): boolean {
   const trimmed = text.trim();
@@ -18,12 +15,13 @@ export function isPathOnlyGoalObjective(text: string): boolean {
     .replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, '')
     .replace(/^[\\/]{2}[?.][\\/](?=Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}[\\/])/i, '\\\\');
   if (/^[\\/]{2}[?.][\\/]Volume\{/i.test(path)) return false;
-  if (!fullyQuoted && /\.(?:txt|md|markdown)\s+\S/i.test(path)) return false;
-  const secondPath = fullyQuoted
-    ? /\.(?:txt|md|markdown)\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i
-    : /\s+(?:[A-Za-z]:[\\/]|\\\\|\/)/i;
-  if (secondPath.test(path)) return false;
-  return /^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path);
+  if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path)) return false;
+  if (!fullyQuoted) return !/\.(?:txt|md|markdown)\s+\S|\s+(?:\\\\|\/)/i.test(path);
+
+  // A slash before the final filename can follow a directory ending in a space.
+  // Inside quotes, look for a text file or intervening words before a rooted suffix
+  // with a directory of its own.
+  return !/(?:\.(?:txt|md|markdown)|[^\s\\/]\s+[^\s\\/]+)\s+(?:[\\/]{2}|\/[^/\s][^/]*\/)/i.test(path);
 }
 
 /** Presentation of an existing continuation gate; never grants send authority. */

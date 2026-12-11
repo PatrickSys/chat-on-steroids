@@ -49,6 +49,28 @@ describe('read-only local housekeeping CLI', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
+  it('holds malformed worker metadata while preserving the MAIN preview', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'chatos-hk-worker-'));
+    try {
+      const { id, conversationId, chatIds, origin } = prime;
+      await native(root, id, { id, conversationId, chatIds, origin });
+      await native(root, 'native-worker', {
+        id: 'native-worker', conversationId: 'worker-chat', chatIds: ['worker-chat'],
+        origin: { kind: 'worker', agentId: 7, fromSessionId: id },
+        workerAssignment: { conversationId: 'worker-chat', agentId: 7, label: 'Review' }
+      });
+      const result = preview(root, JSON.stringify({
+        lanes: [{ sessionId: id, stream: 'Example', mission: 'Execution', providerProject: 'Example' }]
+      }));
+
+      expect(result).toMatchObject({ proposedConversations: 1, rows: [
+        { nativeSessionId: id, status: 'ready', proposals: [{ conversationId, kind: 'main' }] },
+        { nativeSessionId: 'native-worker', status: 'hold', reasons: ['Malformed native session metadata'] }
+      ] });
+      expect(result.rows[1].proposals).toBeUndefined();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('holds malformed lanes while previewing valid lanes', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'chatos-hk-lanes-'));
     try {

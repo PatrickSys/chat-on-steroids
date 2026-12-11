@@ -112,10 +112,32 @@ function makeProposal(
   };
 }
 
+const wrongStringType = (value: unknown): boolean => value != null && typeof value !== 'string';
+const wrongObjectType = (value: unknown): boolean =>
+  value != null && (typeof value !== 'object' || Array.isArray(value));
+
+function hasMalformedNativeMetadata(session: SessionSummary | null | undefined): boolean {
+  if (wrongObjectType(session)) return true;
+  if (session == null) return false;
+  const { id, conversationId, chatIds, origin, workerAssignment, titleSource,
+    lastCommittedResumeHandoffId, retiredChatAt } = session;
+  return [id, conversationId, titleSource, lastCommittedResumeHandoffId].some(wrongStringType) ||
+    (chatIds != null && (!Array.isArray(chatIds) || chatIds.some(id => typeof id !== 'string'))) ||
+    wrongObjectType(origin) ||
+    [origin?.kind, origin?.agentId, origin?.fromSessionId].some(wrongStringType) ||
+    wrongObjectType(workerAssignment) ||
+    [workerAssignment?.agentId, workerAssignment?.conversationId, workerAssignment?.label].some(wrongStringType) ||
+    wrongObjectType(retiredChatAt) ||
+    (retiredChatAt != null && Object.values(retiredChatAt).some(time => time != null && typeof time !== 'number'));
+}
+
 /** Pure read-only projection. Unknown ownership, lineage or labels fail closed. */
 export function previewChatHousekeeping(input: HousekeepingPreviewInput): HousekeepingPreview {
-  const { session, lanes } = input;
-  if (!session.id || !session.conversationId || !session.chatIds?.length) {
+  const { session, lanes, parentSession } = input;
+  if (hasMalformedNativeMetadata(session) || hasMalformedNativeMetadata(parentSession)) {
+    return { status: 'hold', reasons: ['Malformed native session metadata'], proposals: [] };
+  }
+  if (!session?.id || !session.conversationId || !session.chatIds?.length) {
     return { status: 'hold', reasons: ['Missing exact native/current conversation identity'], proposals: [] };
   }
   if (new Set(session.chatIds).size !== session.chatIds.length ||
@@ -130,7 +152,7 @@ export function previewChatHousekeeping(input: HousekeepingPreviewInput): Housek
   const lane = nativeLane ? laneFor(lanes, nativeLane) : null;
   if (!lane) return { status: 'hold', reasons: ['No unique explicit rule for this native MAIN session'], proposals: [] };
   if (isWorker) {
-    const parent = input.parentSession;
+    const parent = parentSession;
     if (!parent || parent.id !== nativeLane || parent.id !== lane.sessionId ||
         !parent.conversationId || parent.chatIds?.at(-1) !== parent.conversationId ||
         new Set(parent.chatIds).size !== parent.chatIds.length ||

@@ -1,5 +1,4 @@
 import { GOAL_MARKER_INSTRUCTION } from '../src/shared/goal-templates.js';
-import { goalErrorMessage } from '../src/shared/goal-errors.js';
 import { currentCoreInstructions } from '../src/main/mcp/instructions.js';
 import { prependUserPrompt, userPromptText } from '../src/shared/user-prompt.js';
 import { finishInstruction } from '../src/shared/finish.js';
@@ -2143,51 +2142,80 @@ afterAll(async () => {
   await removeTempDir(directory);
 });
 const message = (sessionId: string | null, automation: 'off' | 'goal' | 'loop') => ({
-  id: randomUUID(), sessionId, automation, text: 'Complete this request', mode: 'auto', dueAt: Date.now(), model: null, reasoningEffort: null
+  id: randomUUID(), sessionId, automation, text: 'Complete this request', mode: 'auto' as const, dueAt: Date.now(), model: null, reasoningEffort: null
 });
 
-it.each(['goal', 'loop'] as const)('refuses an ordinary %s send with a bare path before queueing', async automation => {
+it.each([
+  ['goal', String.raw`C:\fixture\task.md`],
+  ['loop', String.raw`C:\fixture\task.md`],
+  ['goal', String.raw`"C:\fixture\release.md notes.md"`],
+  ['goal', "'/fixture/my docs/release.md notes.md'"],
+  ['goal', String.raw`"C:\fixture\release.md what's new.md"`],
+  ['goal', '"/fixture/release.md what\'s new.md"'],
+  ['goal', "'/fixture/release.md what's new.md'"],
+  ['goal', '"/fixture/ release.md"'],
+  ['goal', '"/fixture/team /release.md"'],
+  ['goal', '"C:/fixture/team /release.md"'],
+  ['goal', String.raw`"\\?\C:\fixture\team \release.md"`],
+  ['goal', '"/fixture/team.md /release.md"'],
+  ['goal', '"C:/fixture/team.md /release.md"'],
+  ['goal', '"/fixture/source then write /fixture/output.md"'],
+  ['goal', String.raw`"C:\fixture\source then write \\server\share\output.md"`],
+  ['goal', '"/fixture/Team Notes /archive/release.md"'],
+  ['goal', '"/fixture/input.md / Archive/output.md"'],
+  ['goal', '"/fixture/input.md /fixture/output.md"'],
+  ['goal', '/fixture/input.md then update /fixture/output.md'],
+  ['goal', '/tmp/input.md then update /tmp/output.md']
+] as const)('queues a %s objective as text without changing saved controls: %s', async (automation, objective) => {
   const conversationId = randomUUID();
   const session = await createSession({ title: 'Send with objective', conversationId });
   await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
+  await goal.setGoalSwitchNow(conversationId, 'goal', true);
   const switchBefore = goal.goalSwitchFor(conversationId);
-  const objective = 'C:\\fixture\\task.md';
   const payload = { ...message(session.id, automation), objective };
-  const send = (value: typeof payload) => handlers.get('sessions:send')!(null, value);
-
-  expect(await send(payload)).toEqual({ ok: false, error: goalErrorMessage('goal_objective_path_only') });
-  expect((await input.listInputs()).some(row => row.id === payload.id)).toBe(false);
-  expect(goal.goalObjectiveFor(conversationId)).toBe('Finish the existing task');
-  expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
-
-  expect(await send({ ...payload, objective: `Review the instructions in ${objective}` })).toMatchObject({ ok: true });
-});
-
-it.each([
-  '"/fixture/team /release.md"',
-  '"C:/fixture/team /release.md"',
-  '"/fixture/team.md /release.md"'
-])('refuses a quoted Goal path with a directory ending in a space: %s', async objective => {
-  const session = await createSession({ title: 'Send with quoted paths', conversationId: randomUUID() });
-  const payload = { ...message(session.id, 'goal'), objective };
-
-  expect(await handlers.get('sessions:send')!(null, payload)).toEqual({
-    ok: false, error: goalErrorMessage('goal_objective_path_only')
-  });
-  expect(await input.listInputs()).not.toContainEqual(expect.objectContaining({ id: payload.id }));
-});
-
-it.each([
-  '"/fixture/input.md /fixture/output.md"',
-  '/tmp/input.md then update /tmp/output.md',
-  '"/fixture/source then write /fixture/output.md"'
-])('queues a Goal objective that contains two path references: %s', async objective => {
-  const session = await createSession({ title: 'Send with two paths', conversationId: randomUUID() });
-  const payload = { ...message(session.id, 'goal'), objective };
 
   expect(await handlers.get('sessions:send')!(null, payload)).toMatchObject({ ok: true });
   expect(await input.listInputs()).toContainEqual(expect.objectContaining({ id: payload.id, state: 'queued', objective }));
+  expect(goal.goalObjectiveFor(conversationId)).toBe('Finish the existing task');
+  expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
 });
+
+it.each(['legacy browser claim', 'legacy tool delivery', 'composer browser claim'] as const)(
+  'delivers the exact r8 objective with the right Goal controls: %s', async delivery => {
+    const conversationId = randomUUID();
+    const session = await createSession({ title: 'Queued objective', conversationId });
+    const savedTask = 'Finish the existing task';
+    const objective = '"/fixture/Team Notes /archive/release.md"';
+    await goal.setGoalObjectiveNow(conversationId, savedTask);
+    await goal.setGoalSwitchNow(conversationId, 'goal', true);
+    const switchBefore = goal.goalSwitchFor(conversationId);
+    const payload = { ...message(session.id, 'loop'), objective };
+
+    if (delivery === 'composer browser claim') {
+      expect(await handlers.get('sessions:send')!(null, { ...payload, authoredSource: 'text' })).toMatchObject({ ok: true });
+    } else {
+      await input.enqueueInput(payload);
+      input.resetInputForTests();
+    }
+
+    if (delivery === 'legacy tool delivery') {
+      const batch = await input.offerToolInput(session.id, conversationId, 'legacy-tool', 0);
+      expect(batch.messages).toEqual([{ text: payload.text, images: [] }]);
+    } else {
+      await expect(input.claimBrowserInput(payload.id, 'objective-document', conversationId, true)).resolves.toMatchObject({ id: payload.id });
+    }
+    expect(await input.listInputs()).toContainEqual(expect.objectContaining({
+      id: payload.id, state: delivery === 'legacy tool delivery' ? 'tool' : 'browser', objective
+    }));
+    if (delivery === 'composer browser claim') {
+      expect(goal.goalObjectiveFor(conversationId)).toBe(objective);
+      expect(goal.goalSwitchFor(conversationId)).toMatchObject({ mode: 'loop', enabled: true });
+    } else {
+      expect(goal.goalObjectiveFor(conversationId)).toBe(savedTask);
+      expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
+    }
+  }
+);
 
 it('queues an ordinary send with Goal off and a saved bare path', async () => {
   const conversationId = randomUUID();
@@ -2209,55 +2237,6 @@ it('claims an old queued message with Goal off and a bare path', async () => {
 
   await expect(input.claimBrowserInput(row.id, 'off-document', conversationId, true)).resolves.toMatchObject({ id: row.id });
   expect((await input.listInputs()).find(entry => entry.id === row.id)?.state).not.toBe('failed');
-});
-
-it('preserves the current Goal controls when an old queued message carries a bare path', async () => {
-  const conversationId = randomUUID();
-  const session = await createSession({ title: 'Queued objective', conversationId });
-  await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
-  await goal.setGoalSwitchNow(conversationId, 'goal', true);
-  const switchBefore = goal.goalSwitchFor(conversationId);
-  const row = await input.enqueueInput({ ...message(session.id, 'loop'), mode: 'auto', objective: '/fixture/task.md' });
-
-  await expect(input.claimBrowserInput(row.id, 'objective-document', conversationId, true))
-    .rejects.toThrow('goal_objective_path_only');
-  expect((await input.listInputs()).find(entry => entry.id === row.id)?.state).toBe('failed');
-  expect(goal.goalObjectiveFor(conversationId)).toBe('Finish the existing task');
-  expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
-});
-
-it('fails only the tool input rows that carry a bare path as an automation objective', async () => {
-  for (const includeLoop of [true, false]) {
-    const conversationId = randomUUID();
-    const session = await createSession({ title: 'Mixed tool batch', conversationId });
-    await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
-    await goal.setGoalSwitchNow(conversationId, 'goal', true);
-    const switchBefore = goal.goalSwitchFor(conversationId);
-    const objectiveBefore = goal.goalObjectiveFor(conversationId);
-    const loopRow = await input.enqueueInput({
-      ...message(session.id, 'loop'), mode: 'auto', objective: 'Improve the release notes'
-    });
-    const goalRow = { ...loopRow, id: randomUUID(), automation: 'goal' as const, objective: '/fixture/task.md',
-      text: 'Old queued text', createdAt: loopRow.createdAt + 1 };
-    await writeDurableNow('session-input', includeLoop ? [loopRow, goalRow] : [goalRow]);
-    input.resetInputForTests();
-
-    const batch = await input.offerToolInput(session.id, conversationId, 'mixed-tool', 0);
-
-    expect(batch.messages).toHaveLength(includeLoop ? 1 : 0);
-    const rows = await input.listInputs();
-    expect(rows.find(row => row.id === goalRow.id)).toMatchObject({
-      state: 'failed', error: goalErrorMessage('goal_objective_path_only')
-    });
-    if (includeLoop) {
-      expect(rows.find(row => row.id === loopRow.id)?.state).toBe('tool');
-      expect(goal.goalSwitchFor(conversationId)).toEqual({ mode: 'loop', enabled: true, own: true, afterTurn: false });
-      expect(goal.goalObjectiveFor(conversationId)).toBe('Improve the release notes');
-    } else {
-      expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
-      expect(goal.goalObjectiveFor(conversationId)).toBe(objectiveBefore);
-    }
-  }
 });
 
 it('bounds an explicit next-tool delivery to four recorded images', async () => {

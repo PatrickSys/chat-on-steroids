@@ -87,8 +87,7 @@ import {
   type Config,
   type SettingsBackupChoice
 } from '../shared/types.js';
-import { isPathOnlyGoalObjective, MAX_GOAL_SYSTEM_PROMPT_CHARS } from '../shared/goal.js';
-import { goalErrorMessage } from '../shared/goal-errors.js';
+import { MAX_GOAL_SYSTEM_PROMPT_CHARS } from '../shared/goal.js';
 import { DEFAULT_HANDOFF_LENGTH, HANDOFF_LENGTHS, MAX_HANDOFF_PROMPT_CHARS } from '../shared/handoff.js';
 import { CUSTOM_CONTINUE_MAX_CHARS } from '../shared/recovery.js';
 import { applySettings, connect, disconnect, getStatus, onStatusChange, rememberRunningSurfaceTokens } from './connection.js';
@@ -97,7 +96,7 @@ import { UI_LANGUAGES } from '../shared/ui-language.js';
 import { CHATGPT_PROJECT_ID, PROJECT_COLORS } from '../shared/projects.js';
 import { chatgptProjectChoices } from './chatgpt-project-catalog.js';
 import { bridgePortSelection } from './bridge-ports.js';
-import { clearAllGoalSwitches, persistMasterGoalStopNow, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalSwitchFor, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
+import { clearAllGoalSwitches, persistMasterGoalStopNow, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalObjectiveFor, goalSwitchFor, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
 import { forgetExposedSurface } from './mcp/server.js';
 import { runningToolActivity } from './mcp/call-context.js';
 import { onBackgroundExecChange, runningExecProcesses, stopExecProcess } from './codex/ownership.js';
@@ -778,13 +777,6 @@ function scheduleIpcError(err: unknown): string {
   return err instanceof Error && SCHEDULE_SAFE_ERRORS.has(err.message)
     ? err.message
     : 'The schedule operation failed. Check the local app logs for details.';
-}
-
-function desktopInputObjectiveError(objective: string | undefined): string | undefined {
-  if (objective === undefined || !isPathOnlyGoalObjective(objective)) return;
-  const reason = 'goal_objective_path_only';
-  logInfo(`Desktop input refused (${reason})`);
-  return reason;
 }
 
 /** Wraps a handler so a thrown error becomes a message the UI can show. */
@@ -2352,10 +2344,6 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
   handle('sessions:send', async (payload) => {
     // Where a message came from is main's to say: the window never marks one as from Telegram.
     const { via: _via, ...input } = inputArgs.parse(payload);
-    if (input.automation === 'goal' || input.automation === 'loop') {
-      const objectiveError = desktopInputObjectiveError(input.objective);
-      if (objectiveError) throw new Error(goalErrorMessage(objectiveError));
-    }
     await validateInputImages(input.images ?? []);
     return sendDesktopInput(input);
   });
@@ -3003,12 +2991,21 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
           ? prepareSkillFollowup(text, authored, limits, entry, personsMessage(entry) && !!entry.sessionId && (await getSession(entry.sessionId))?.projectNotePending === true)
           : text;
     },
-    applyAutomation: async (conversationId, automation, phase, objective, loopAfterTurn) => {
-      const objectiveError = automation === 'off' ? undefined : desktopInputObjectiveError(objective);
-      if (objectiveError) throw new Error(objectiveError);
+    applyAutomation: async (conversationId, automation, phase, { objective, loopAfterTurn, authoredSource }) => {
       // This message supersedes the old final; never pick that old final up merely
       // because the composer enabled Goal for the next turn.
-      const mode = automation === 'off' ? goalSwitchFor(conversationId).mode : automation;
+      const currentMode = goalSwitchFor(conversationId).mode;
+      if (phase === 'before-send' && automation === 'loop' && currentMode === 'goal' &&
+          authoredSource === undefined && objective !== undefined) {
+        // A legacy row without authorship can deliver its message, but cannot take
+        // over a saved Goal with a different objective.
+        const savedObjective = goalObjectiveFor(conversationId);
+        if (savedObjective && savedObjective !== objective) {
+          await setGoalReplyActiveNow(conversationId, false);
+          return;
+        }
+      }
+      const mode = automation === 'off' ? currentMode : automation;
       // Reserve switch ordering immediately, before awaiting another ledger write.
       // A user Off arriving during persistence must remain later than this attempt.
       const switchWrite = setGoalSwitchNow(conversationId, mode, automation !== 'off', loopAfterTurn, "the app's message settings");

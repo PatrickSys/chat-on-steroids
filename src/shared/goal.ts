@@ -1,29 +1,5 @@
 /** Maximum editable Goal instruction size accepted by config and renderer IPC. */
 export const MAX_GOAL_SYSTEM_PROMPT_CHARS = 20_000;
-
-/**
- * A bare Goal/Loop objective is one absolute text-file path, which may contain spaces.
- */
-export function isPathOnlyGoalObjective(text: string): boolean {
-  const trimmed = text.trim();
-  const quoted = /^(["'])(.*)\1$/.exec(trimmed);
-  const value = quoted?.[2] ?? trimmed;
-  if (value.length > 4096) return false;
-  const fullyQuoted = quoted !== null && !value.includes(trimmed.charAt(0));
-  const path = value
-    .replace(/^[\\/]{2}[?.][\\/]UNC[\\/]/i, '\\\\')
-    .replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, '')
-    .replace(/^[\\/]{2}[?.][\\/](?=Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}[\\/])/i, '\\\\');
-  if (/^[\\/]{2}[?.][\\/]Volume\{/i.test(path)) return false;
-  if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n:<>"|?*]+\.(?:txt|md|markdown)$/i.test(path)) return false;
-  if (!fullyQuoted) return !/\.(?:txt|md|markdown)\s+\S|\s+(?:\\\\|\/)/i.test(path);
-
-  // A slash before the final filename can follow a directory ending in a space.
-  // Inside quotes, look for a text file or intervening words before a rooted suffix
-  // with a directory of its own.
-  return !/(?:\.(?:txt|md|markdown)|[^\s\\/]\s+[^\s\\/]+)\s+(?:[\\/]{2}|\/[^/\s][^/]*\/)/i.test(path);
-}
-
 /** Presentation of an existing continuation gate; never grants send authority. */
 export type GoalWait = { reason: 'tools' | 'workers' | 'reviewer' | 'quiet' | 'silence' | 'listening' | 'native-busy' | 'settling' | 'closed' | 'slots' | 'paused'; until?: number };
 /** Default API model, also used when switching back from a custom model namespace. */

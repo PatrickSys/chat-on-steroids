@@ -112,7 +112,6 @@ import {
   DEFAULT_GOAL_LOOP_SYSTEM_PROMPT,
   DEFAULT_GOAL_OBJECTIVE_SYSTEM_PROMPT,
   DEFAULT_GOAL_SYSTEM_PROMPT,
-  isPathOnlyGoalObjective,
   MAX_GOAL_SYSTEM_PROMPT_CHARS
 } from '../shared/goal.js';
 import { DEFAULT_HANDOFF_LENGTH, DEFAULT_HANDOFF_PROMPT, HANDOFF_LENGTHS, MAX_HANDOFF_PROMPT_CHARS, type HandoffLength } from '../shared/handoff.js';
@@ -3492,16 +3491,7 @@ function closeObjectiveEditor(): void {
   $<HTMLDetailsElement>('composerSettings').open = false;
   $('composerSettings').querySelector<HTMLElement>('summary')!.focus();
 }
-function showObjectivePathError(show: boolean): void {
-  const field = $('sessionObjective');
-  const error = $('sessionObjectiveError');
-  error.hidden = !show;
-  error.textContent = show ? localizedGoalError('goal_objective_path_only') : '';
-  if (show) field.setAttribute('aria-invalid', 'true');
-  else field.removeAttribute('aria-invalid');
-}
 function openObjectiveEditor(mode: 'goal' | 'loop' | null = null): void {
-  showObjectivePathError(false);
   const current = $<HTMLSelectElement>('chatAutomation').value;
   const next = mode && mode !== current ? mode : null;
   if (next && next !== $<HTMLSelectElement>('sessionObjectiveMode').value) {
@@ -10478,16 +10468,12 @@ export function initChat(next: Deps): void {
       if (id === selectedId && generation === selectionGeneration) void refreshSessionControls();
     }
   });
-  $('sessionObjective').addEventListener('input', () => { showObjectivePathError(false); cancelGoalRequest(); goalIntentGeneration++; $('sessionObjective').dataset.edited = 'true'; delete $('sessionObjective').dataset.saved; paintTaskActions(); });
+  $('sessionObjective').addEventListener('input', () => { cancelGoalRequest(); goalIntentGeneration++; $('sessionObjective').dataset.edited = 'true'; delete $('sessionObjective').dataset.saved; paintTaskActions(); });
   $('sessionObjectiveMode').addEventListener('change', () => { cancelGoalRequest(); goalIntentGeneration++; $('sessionObjective').dataset.edited = 'true'; delete $('sessionObjective').dataset.saved; paintTaskActions(); });
   for (const buttonId of ['saveSessionObjective'] as const) {
     $(buttonId).addEventListener('click', async () => {
       const id = selectedId;
       const objective = $<HTMLTextAreaElement>('sessionObjective');
-      if (isPathOnlyGoalObjective(objective.value)) {
-        showObjectivePathError(true);
-        return;
-      }
       if (!id) {
         const draft = objective.value, mode = $<HTMLSelectElement>('sessionObjectiveMode').value as 'goal' | 'loop';
         if (!draft.trim()) return;

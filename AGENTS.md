@@ -4888,9 +4888,9 @@ its pending attempt. Objective text survives Off/completion for later reuse. Rep
 → On → Off must operate on current durable authority, not an old callback's enabled snapshot.
 Master Off clears ordinary chat overrides while keeping internal helper-role records.
 
-A bare absolute path to a text or Markdown file is refused as a Goal/Loop objective. The
-desktop Send rejects it before enqueuing, and automation delivery checks existing queued
-objectives before changing the chat's mode, objective or reply state.
+Goal and Loop accept objective text that contains paths. A legacy queued Loop message without
+authorship metadata can still be delivered when its objective conflicts with a saved Goal.
+Delivery preserves the saved objective and mode and retires the previous reply obligation.
 
 **Durable control publication.** `setGoalSwitchNow` and `setGoalObjectiveNow` use
 `saveGoalControl`: serialize the save, stage its snapshot outside the accepted maps, and

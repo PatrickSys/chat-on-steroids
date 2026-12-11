@@ -17948,20 +17948,19 @@ describe('the goal loop over the bridge', () => {
     resetGoalStateForTests();
   });
 
-  it('refuses a bare goal path before changing the saved objective or mode', async () => {
+  it('saves a path objective and mode when the user explicitly updates Goal controls', async () => {
     await pair();
     const conversationId = 'cafe0098-0000-4000-8000-000000000098';
     const task = 'Read C:\\project\\task.md and implement its changes';
     const save = await request('POST', '/goal/objective', { body: { conversationId, text: task, mode: 'goal' } });
     expect(save.status).toBe(200);
-    const refused = await request('POST', '/goal/objective', {
-      body: { conversationId, text: 'C:\\project\\task.md', mode: 'loop' }
+    const objective = 'C:\\project\\task.md';
+    const updated = await request('POST', '/goal/objective', {
+      body: { conversationId, text: objective, mode: 'loop' }
     });
-    expect(refused.status).toBe(422);
-    expect(refused.body).toMatchObject({ error: 'goal_objective_path_only' });
-    expect(refused.body.retryable).toBeUndefined();
-    expect(goalObjectiveFor(conversationId)).toBe(task);
-    expect(goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'goal' });
+    expect(updated.status).toBe(200);
+    expect(goalObjectiveFor(conversationId)).toBe(objective);
+    expect(goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'loop' });
   });
 
   /**

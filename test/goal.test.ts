@@ -105,35 +105,6 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-it.each([
-  ['C:\\fixture\\task.md', true],
-  ['\\\\server\\share\\task.md', true],
-  ['C:\\My Documents\\task notes.md', true],
-  ['"C:\\fixture\\release.md notes.md"', true],
-  ["'/fixture/my docs/release.md notes.md'", true],
-  ["'/fixture/release.md what's new.md'", false],
-  ['"/fixture/input.md /fixture/output.md"', false],
-  ['/home/me/my notes/task.md', true],
-  ['/tmp/input.md then update /tmp/output.md', false],
-  ['/tmp/input.md and summarize it', false],
-  ['"/tmp/input.md" then update /tmp/output.md', false],
-  ['/tmp/source /tmp/output.md', false],
-  ['\\\\?\\C:\\fixture\\task.md', true],
-  ['\\\\?\\UNC\\server\\share\\task.md', true],
-  ['\\\\.\\C:\\fixture\\task.md', true],
-  ['\\\\?\\Volume{b75e2c83-0000-0000-0000-602f00000000}\\Test\\Foo.txt', true],
-  ['\\\\.\\volume{B75E2C83-0000-0000-0000-602F00000000}\\Test\\Foo.TXT', true],
-  ['Review \\\\?\\Volume{b75e2c83-0000-0000-0000-602f00000000}\\Test\\Foo.txt', false],
-  ['\\\\?\\Volume{b75e2c83-0000-0000-0000-602f00000000}\\Test\\Foo.exe', false],
-  ['\\\\?\\Volume{not-a-guid}\\Test\\Foo.txt', false],
-  ['\\\\.\\Volume{not-a-guid}\\Test\\Foo.txt', false],
-  ['Review \\\\?\\C:\\fixture\\task.md', false],
-  ['\\\\?\\C:\\fixture\\task.md and summarize it', false],
-  ['\\\\?\\C:\\fixture\\task.exe', false]
-])('classifies bare file paths in Goal objectives: %s', (objective, expected) => {
-  expect(prompts.isPathOnlyGoalObjective(objective)).toBe(expected);
-});
-
 it('accepts another chat while one acceptance is reading, and serializes the same chat', async () => {
   const store = await import('../src/main/session/store.js');
   const read = store.getSession;

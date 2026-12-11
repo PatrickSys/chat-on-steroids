@@ -547,7 +547,7 @@ describe('answering its own connector cards automatically', () => {
       card('w1', ['Suspicious instruction', 'Allow ChatGPT to use Chat On Steroids Core?', 'The tool description tries to dictate its own handling.']),
       card('w2', ['Chat On Steroids Core was flagged', 'Allow ChatGPT to use Chat On Steroids Core?']),
       // Siblings of the name, with every separator a person might type.
-      ...['Core (Laptop)', 'Core — LAP-PACO2', 'Core Laptop', 'Core 2', 'Core2', 'Core [Laptop]', 'Core: LAP-PACO2', 'Core, Laptop', 'Core.old',
+      ...['Core (Laptop)', 'Core — TEST-HOST-1', 'Core Laptop', 'Core 2', 'Core2', 'Core [Laptop]', 'Core: TEST-HOST-1', 'Core, Laptop', 'Core.old',
         'Core ‐ LAP', 'Core • LAP', 'Core（Laptop）', 'Coreé', 'Core-Laptop', 'Core_2',
         // Symbols, capitals of other scripts, emoji and dots after the name.
         'Core @lap', 'Core ~', 'Core +', 'Core &', "Core 'lap'", 'Core \u2212', 'Core \u30FB', 'Core\uFF1Alap', 'Core \uD83D\uDE42', 'Core \u00C9quipe',

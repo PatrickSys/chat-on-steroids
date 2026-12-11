@@ -109,6 +109,11 @@ export function registerBrowserTools(reg: SurfaceRegistrar): void {
         };
         const result = await browserControl.execute(tool, args, owner, exact?.conversationId ?? caller?.conversationId ?? null, allowed);
         if (result.error) return fail(result.error);
+        if (tool === 'browser_tabs' && args.action === 'new' && result.value && typeof result.value === 'object' && 'rolledBack' in result.value) {
+          logInfo(result.value.rolledBack === true
+            ? 'browser_tabs new: attachment failed and the new tab is closed'
+            : 'browser_tabs new: attachment failed and safe closure could not be confirmed');
+        }
         if (tool === 'browser_network' && result.value && typeof result.value === 'object') {
           const value = result.value as Record<string, unknown>;
           const stream = value.stream;

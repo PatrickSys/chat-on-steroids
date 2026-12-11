@@ -17948,6 +17948,21 @@ describe('the goal loop over the bridge', () => {
     resetGoalStateForTests();
   });
 
+  it('saves a path objective and mode when the user explicitly updates Goal controls', async () => {
+    await pair();
+    const conversationId = 'cafe0098-0000-4000-8000-000000000098';
+    const task = 'Read C:\\project\\task.md and implement its changes';
+    const save = await request('POST', '/goal/objective', { body: { conversationId, text: task, mode: 'goal' } });
+    expect(save.status).toBe(200);
+    const objective = 'C:\\project\\task.md';
+    const updated = await request('POST', '/goal/objective', {
+      body: { conversationId, text: objective, mode: 'loop' }
+    });
+    expect(updated.status).toBe(200);
+    expect(goalObjectiveFor(conversationId)).toBe(objective);
+    expect(goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'loop' });
+  });
+
   /**
    * A chat's own workers report back into that same chat, so its next automatic Goal step must
    * not be decided from a context that is about to change. One rule decides that, in the module

@@ -279,8 +279,16 @@ app.whenReady().then(async () => {
   await click('[data-edit-mode="loop"]');
   await check('Mode menu pencil opens the Loop editor without switching automation', `document.getElementById('chatAutomation').value==='goal'&&document.getElementById('sessionObjectiveMode').value==='loop'&&document.getElementById('composerSettings').open&&!document.getElementById('composerSettings').classList.contains('mode-picker')&&document.activeElement.id==='sessionObjective'`);
   await capture('editor');
-  await js(`(()=>{const field=document.getElementById('sessionObjective');field.value='Keep refining the dashboard until every panel passes review.';field.dispatchEvent(new Event('input',{bubbles:true}))})()`); await pause(150);
-  await capture('editor-filled');
+  const task = '/fixture/task.md';
+  await js(`(() => { const field = document.getElementById('sessionObjective'); field.value = ${JSON.stringify(task)}; field.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+  await click('#saveSessionObjective');
+  const taskQueued = `(async () => {
+    const result = await window.api.listInputs();
+    return result.ok && result.data.some(entry => entry.state === 'queued' && entry.authoredSource === 'objective' &&
+      entry.automation === 'loop' && entry.objective === ${JSON.stringify(task)});
+  })()`;
+  await until(taskQueued);
+  await check('Save queues a new Loop task and retains the literal task text', taskQueued);
   // Round icon controls in the composer and the sidebar draw their glyph centered, measured on
   // real pixels like the settings pages' marks (a box can be centered while its glyph is not).
   const { inkInsets, ROUND_ICON_BADGES } = require('./fixtures/ink.cjs');

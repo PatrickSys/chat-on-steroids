@@ -195,6 +195,19 @@ describe('send check (#1794)', () => {
   });
 });
 describe('Goal decision backends', () => {
+  it('passes a quoted path objective as text to the Goal helper', async () => {
+    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, backend: 'chatgpt' } });
+    const objective = '"C:\\project\\task.md"';
+    browser.request.mockResolvedValue('{"action":"continue","reply":"Follow the task"}');
+    expect(await goal.draftOpeningMessage(objective, 'goal')).toMatchObject({ reply: goal.humanReply('Follow the task') });
+    const conversationId = 'path-objective-goal';
+    const sessionId = await recording(conversationId, 'Previous result');
+    goal.restoreGoalObjectives({ version: 1, savedAt: Date.now(), objectives: [{ conversationId, objective }] });
+    await expect(goal.draftFastFollowup(sessionId, undefined, undefined, undefined, 'goal')).resolves.toBe('Follow the task');
+    expect(browser.request).toHaveBeenCalledTimes(2);
+    for (const [request] of browser.request.mock.calls) expect(request).toContain(objective);
+  });
+
   it.each(['api', 'chatgpt'] as const)('sends canonical interim and corrections to the %s Loop without a final answer', async backend => {
     await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, enabled: true, loopBackend: backend } });
     await setSecret('openRouterApiKey', 'test-key');

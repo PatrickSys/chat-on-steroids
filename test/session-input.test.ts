@@ -1340,9 +1340,9 @@ describe('durable user input ownership', () => {
     await claimBrowserInput(entry.id, 'browser-owner', null);
     await setInputAutomation(entry.id, 'off');
     await acknowledgeBrowserInput(entry.id, 'browser-owner', binding.conversationId);
-    expect(automate).toHaveBeenLastCalledWith(binding.conversationId, 'off', 'after-send', undefined, true);
+    expect(automate).toHaveBeenLastCalledWith(binding.conversationId, 'off', 'after-send', { loopAfterTurn: true });
     await setInputAutomation(entry.id, 'loop', false);
-    expect(automate).toHaveBeenLastCalledWith(binding.conversationId, 'loop', 'after-send', undefined, false);
+    expect(automate).toHaveBeenLastCalledWith(binding.conversationId, 'loop', 'after-send', { loopAfterTurn: false });
     resetInputForTests();
     expect((await listInputs()).find(row => row.id === entry.id)).toMatchObject({ automation: 'loop', loopAfterTurn: false });
     automate.mockClear();
@@ -1533,7 +1533,7 @@ describe('durable user input ownership', () => {
     expect(automate).not.toHaveBeenCalled();
     now = 2000;
     await claimBrowserInput(row.id, 'owner', binding.conversationId);
-    expect(automate).toHaveBeenCalledExactlyOnceWith(binding.conversationId, 'loop', 'before-send', undefined, undefined);
+    expect(automate).toHaveBeenCalledExactlyOnceWith(binding.conversationId, 'loop', 'before-send', {});
     await acknowledgeBrowserInput(row.id, 'owner', binding.conversationId);
     await acknowledgeBrowserInput(row.id, 'owner', binding.conversationId);
     expect(automate).toHaveBeenCalledTimes(1);
@@ -1542,7 +1542,7 @@ describe('durable user input ownership', () => {
   it('applies tool input automation before disclosure and never repeats on overlapping offers', async () => {
     await enqueueInput(input({ automation: 'off' }));
     expect(await offerToolInput(sessionId, binding.conversationId, 'first', 0)).toHaveLength(1);
-    expect(automate).toHaveBeenCalledExactlyOnceWith(binding.conversationId, 'off', 'before-send', undefined, undefined);
+    expect(automate).toHaveBeenCalledExactlyOnceWith(binding.conversationId, 'off', 'before-send', {});
     expect(await offerToolInput(sessionId, binding.conversationId, 'overlapping', 0)).toHaveLength(1);
     expect(automate).toHaveBeenCalledTimes(1);
   });
@@ -1577,7 +1577,7 @@ describe('durable user input ownership', () => {
     expect(await acknowledgeBrowserInput(row.id, 'owner')).toBe(false);
     expect(await acknowledgeBrowserInput(row.id, 'other', binding.conversationId)).toBe(false);
     expect(await acknowledgeBrowserInput(row.id, 'owner', binding.conversationId)).toBe(true);
-    expect(automate).toHaveBeenCalledExactlyOnceWith(binding.conversationId, 'goal', 'after-send', 'Build the requested project and test it', undefined);
+    expect(automate).toHaveBeenCalledExactlyOnceWith(binding.conversationId, 'goal', 'after-send', { objective: 'Build the requested project and test it' });
     expect((await listInputs())[0]).toMatchObject({ sessionId: row.sessionId, deliveredSessionId: row.sessionId, conversationId: binding.conversationId, state: 'sent' });
     expect(await enqueueInput(args)).toMatchObject({ state: 'sent', automation: 'goal' });
     expect(await acknowledgeBrowserInput(row.id, 'owner', 'conversation-other')).toBe(false);

@@ -96,7 +96,7 @@ import { UI_LANGUAGES } from '../shared/ui-language.js';
 import { CHATGPT_PROJECT_ID, PROJECT_COLORS } from '../shared/projects.js';
 import { chatgptProjectChoices } from './chatgpt-project-catalog.js';
 import { bridgePortSelection } from './bridge-ports.js';
-import { clearAllGoalSwitches, persistMasterGoalStopNow, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalSwitchFor, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
+import { clearAllGoalSwitches, persistMasterGoalStopNow, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalObjectiveFor, goalSwitchFor, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
 import { forgetExposedSurface } from './mcp/server.js';
 import { runningToolActivity } from './mcp/call-context.js';
 import { onBackgroundExecChange, runningExecProcesses, stopExecProcess } from './codex/ownership.js';
@@ -2991,10 +2991,21 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
           ? prepareSkillFollowup(text, authored, limits, entry, personsMessage(entry) && !!entry.sessionId && (await getSession(entry.sessionId))?.projectNotePending === true)
           : text;
     },
-    applyAutomation: async (conversationId, automation, phase, objective, loopAfterTurn) => {
+    applyAutomation: async (conversationId, automation, phase, { objective, loopAfterTurn, authoredSource }) => {
       // This message supersedes the old final; never pick that old final up merely
       // because the composer enabled Goal for the next turn.
-      const mode = automation === 'off' ? goalSwitchFor(conversationId).mode : automation;
+      const currentMode = goalSwitchFor(conversationId).mode;
+      if (phase === 'before-send' && automation === 'loop' && currentMode === 'goal' &&
+          authoredSource === undefined && objective !== undefined) {
+        // A legacy row without authorship can deliver its message, but cannot take
+        // over a saved Goal with a different objective.
+        const savedObjective = goalObjectiveFor(conversationId);
+        if (savedObjective && savedObjective !== objective) {
+          await setGoalReplyActiveNow(conversationId, false);
+          return;
+        }
+      }
+      const mode = automation === 'off' ? currentMode : automation;
       // Reserve switch ordering immediately, before awaiting another ledger write.
       // A user Off arriving during persistence must remain later than this attempt.
       const switchWrite = setGoalSwitchNow(conversationId, mode, automation !== 'off', loopAfterTurn, "the app's message settings");

@@ -290,7 +290,8 @@ type InputDeliveryHooks = {
   trustOpening?: (sessionId: string, conversationId: string) => Promise<boolean>;
   recordDelivered?: (entry: Readonly<InputEntry>, anchorCommitted: (seq: number) => void) => Promise<boolean>;
   prepareText?: (entry: Readonly<InputEntry>, limits: PromptLimits, authored: string) => string | Promise<string>;
-  applyAutomation: (conversationId: string, automation: NonNullable<InputArgs['automation']>, phase: 'before-send' | 'after-send', objective?: string, loopAfterTurn?: boolean) => Promise<void>;
+  applyAutomation: (conversationId: string, automation: NonNullable<InputArgs['automation']>, phase: 'before-send' | 'after-send',
+    settings: Pick<InputEntry, 'objective' | 'loopAfterTurn' | 'authoredSource'>) => Promise<void>;
   changed: () => void;
   /** What the browser side looked like, for the log line of a message no browser picked up (#1878). */
   pickupContext?: () => string;
@@ -945,7 +946,10 @@ async function transition(current: InputEntry[], next: InputEntry[], automated: 
         ? 'Message sent, but automation was not confirmed. Check its chat settings.'
         : 'Automation was not confirmed; this message was not sent. Send again to retry.' } : entry;
     }));
-    for (const entry of automated) await deliveryHooks.applyAutomation(entry.conversationId!, entry.automation!, phase, entry.objective, entry.loopAfterTurn);
+    for (const entry of automated) {
+      const { objective, loopAfterTurn, authoredSource } = entry;
+      await deliveryHooks.applyAutomation(entry.conversationId!, entry.automation!, phase, { objective, loopAfterTurn, authoredSource });
+    }
   }
   await commit(next);
 }
@@ -1714,7 +1718,7 @@ export function setInputAutomation(id: string, automation: NonNullable<InputArgs
       // Mode changes preserve the chat's current objective. Only the delivery
       // transition transfers the opening text; an old outbox row must not overwrite
       // an objective the user edited after this message was delivered.
-      await deliveryHooks.applyAutomation(conversationId, mode, entry.state === 'sent' ? 'after-send' : 'before-send', undefined, delivery);
+      await deliveryHooks.applyAutomation(conversationId, mode, entry.state === 'sent' ? 'after-send' : 'before-send', { loopAfterTurn: delivery });
     }
     return true;
   });

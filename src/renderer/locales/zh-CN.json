@@ -1549,6 +1549,7 @@
   "No installed skills.": "没有已安装的技能。",
   "No recorded conversation is available to continue. Send a task first.": "没有可继续的已记录对话。请先发送任务。",
   "No skills yet.": "还没有技能。",
+  "Enter the task in Goal/Loop. Include the file path in the instructions if the executor needs it.": "请在目标/循环中输入任务。如果执行任务的智能体需要文件路径，请将路径写入指令。",
   "No task was provided. Enter a task before starting Goal/Loop.": "未提供任务。请在启动目标/循环前输入任务。",
   "Notify me · Write or Generate Goal": "通知我 · 编写或生成目标",
   "Open the Core plugin's Actions list in ChatGPT. Check for read, and for exec_command when command access is enabled in CoS. An empty list needs attention even when the tunnel says Connected.": "在 ChatGPT 中打开 Core 插件的操作列表。检查是否有 read；当 CoS 中启用了命令访问时，还应有 exec_command。即使隧道显示已连接，空列表也需要处理。",

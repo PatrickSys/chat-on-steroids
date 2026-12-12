@@ -2268,6 +2268,58 @@ it.each(['disabled Goal', 'authored Loop'] as const)('omits Offline Goal instruc
   expect(goal.goalSwitchFor(conversationId)).toMatchObject(authored ? { enabled: true, mode: 'loop' } : { enabled: false, mode: 'goal' });
 });
 
+it.each(['invoice text', '96,000-character text'])('prepares restored tool inputs in automation order (%s)', async scenario => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, backend: 'templates' } });
+  const conversationId = randomUUID(), time = Date.now() - 1000;
+  const { id } = await createSession({ title: 'Offline invoice check', conversationId });
+  await post('/events', { conversationId, events: [
+    { kind: 'model_selection', model: 'gpt-6-pro', reasoningEffort: 'pro', time },
+    { kind: 'turn_start', turnId: randomUUID(), time }
+  ] });
+  const saved = 'Reconcile all invoices';
+  await goal.setGoalObjectiveNow(conversationId, saved);
+  await goal.setGoalSwitchNow(conversationId, 'goal', true);
+  const pause = await input.enqueueInput({ ...message(id, 'off'), text: 'Pause automation', dueAt: time });
+  const next = await input.enqueueInput({ ...message(id, 'loop'), dueAt: time + 1, objective: 'old.md',
+    text: scenario === 'invoice text' ? 'Check the first invoice now' : 'x'.repeat(96_000) });
+  input.resetInputForTests();
+  await reloadGoalControls();
+
+  const batch = await input.offerToolInput(id, conversationId, 'invoice-tool', time);
+  expect(batch.messages.map(row => row.text.length)).toEqual([pause.text.length, next.text.length]);
+  expect(batch.messages.map(row => row.text)).toEqual([pause.text, next.text]);
+  await input.acknowledgeToolInput(id, conversationId, 'next-invoice-tool', Date.now() + 1000);
+  input.resetInputForTests();
+  await reloadGoalControls();
+  expect((await input.listInputs()).map(row => [row.id, row.state])).toEqual([[pause.id, 'sent'], [next.id, 'sent']]);
+  expect(goal.goalObjectiveFor(conversationId)).toBe(saved);
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: false, mode: 'goal' });
+});
+
+it.each([true, false])('uses a preceding Offline Goal update only if it can be delivered (fits: %s)', async fits => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, backend: 'templates' } });
+  const conversationId = randomUUID(), time = Date.now() - 1000;
+  const { id } = await createSession({ title: 'Switch to Offline Goal', conversationId });
+  await post('/events', { conversationId, events: [
+    { kind: 'model_selection', model: 'gpt-6-pro', reasoningEffort: 'pro', time },
+    { kind: 'turn_start', turnId: randomUUID(), time }
+  ] });
+  await goal.setGoalSwitchNow(conversationId, 'loop', true);
+  const first = await input.enqueueInput({ ...message(id, 'goal'), dueAt: time, authoredSource: 'objective',
+    text: fits ? 'Start invoice reconciliation' : 'x'.repeat(96_000), objective: 'Reconcile all invoices' });
+  const next = await input.enqueueInput({ ...message(id, 'loop'), dueAt: time + 1,
+    text: 'Check the first invoice now', objective: 'old.md' });
+
+  const batch = await input.offerToolInput(id, conversationId, 'invoice-tool', time);
+  expect(batch.messages.map(row => row.text)).toEqual(fits
+    ? [first.text + GOAL_MARKER_INSTRUCTION, next.text + GOAL_MARKER_INSTRUCTION] : [next.text]);
+  expect((await input.listInputs()).find(row => row.id === first.id)?.state).toBe(fits ? 'tool' : 'failed');
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: fits ? 'goal' : 'loop' });
+  expect(goal.goalObjectiveFor(conversationId)).toBe(fits ? first.objective : next.objective);
+});
+
 it.each(['legacy browser claim', 'legacy tool delivery', 'composer browser claim'] as const)(
   'delivers the exact r8 objective with the right Goal controls: %s', async delivery => {
     const conversationId = randomUUID();

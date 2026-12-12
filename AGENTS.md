@@ -4893,6 +4893,8 @@ Master Off clears ordinary chat overrides while keeping internal helper-role rec
 Goal and Loop accept objective text that contains paths. A legacy queued Loop message without
 authorship metadata can still be delivered when its objective conflicts with a saved Goal.
 Delivery preserves the saved objective and mode and retires the previous reply obligation.
+Browser and tool delivery both prepare the message for that saved mode. An enabled Offline
+Goal gets its marker instructions, while a disabled Goal stays off without them.
 
 **Durable control publication.** `setGoalSwitchNow` and `setGoalObjectiveNow` use
 `saveGoalControl`: serialize the save, stage its snapshot outside the accepted maps, and

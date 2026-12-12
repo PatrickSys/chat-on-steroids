@@ -2217,6 +2217,57 @@ it.each(['toggle twice', 'edit message'])('preserves the saved Goal when editing
   expect(sent?.authoredSource).toBeUndefined();
 });
 
+it.each([
+  ['browser', false], ['tool', false], ['browser', true], ['tool', true]
+] as const)('prepares restored Loop input for the saved Offline Goal over %s (marked reply %s)', async (route, marked) => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, enabled: false, backend: 'templates' } });
+  const conversationId = randomUUID();
+  const { id } = await createSession({ title: 'Offline invoice check', conversationId });
+  const row = await input.enqueueInput({ ...message(id, 'loop'), text: 'Check the first invoice now',
+    objective: String.raw`"\\server\team files\task.md"` });
+  const saved = 'Reconcile all invoices';
+  expect(await handlers.get('sessions:objective')!(null, { id, text: saved, mode: 'goal' })).toMatchObject({ ok: true });
+  input.resetInputForTests();
+  await reloadGoalControls();
+
+  let text: string | undefined;
+  if (route === 'tool') {
+    text = (await input.offerToolInput(id, conversationId, 'test-tool', 0)).messages[0]?.text;
+    await input.acknowledgeToolInput(id, conversationId, 'test-tool-next', Date.now() + 1000);
+  } else {
+    text = (await input.claimBrowserInput(row.id, 'document-one', conversationId, true))?.text;
+    expect(await input.authorizeBrowserInput(row.id, 'document-one', conversationId)).toBe(true);
+    expect(await input.acknowledgeBrowserInput(row.id, 'document-one', conversationId, randomUUID())).toBe(true);
+  }
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'goal' });
+  expect(goal.goalObjectiveFor(conversationId)).toBe(saved);
+  const { appendEvent } = await import('../src/main/session/store.js');
+  const turnId = randomUUID();
+  const reply = 'One invoice checked, two remain.' + (marked ? '\n[[COS_GOAL:CONTINUE]]' : '');
+  await appendEvent(id, { source: 'extension', kind: 'assistant_message', final: true, turnId, messageId: randomUUID(),
+    time: Date.now(), message: { text: reply, chars: reply.length, truncated: false } });
+  goal.startGoalDraft({ conversationId, sessionId: id, turnId });
+  await vi.waitFor(() => expect(goal.goalViewFor(conversationId)).toMatchObject(marked
+    ? { stage: 'ready' } : { stage: 'failed', error: 'goal_marker_missing', retryable: false }), { timeout: 10_000 });
+  expect(text).toBe(row.text + GOAL_MARKER_INSTRUCTION);
+});
+
+it.each(['disabled Goal', 'authored Loop'] as const)('omits Offline Goal instructions for %s', async scenario => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, backend: 'templates' } });
+  const conversationId = randomUUID();
+  const { id } = await createSession({ title: 'No Goal markers', conversationId });
+  const authored = scenario === 'authored Loop';
+  const row = await input.enqueueInput({ ...message(id, 'loop'), objective: 'Check the first invoice',
+    authoredSource: authored ? 'text' : undefined });
+  await goal.setGoalObjectiveNow(conversationId, 'Reconcile all invoices');
+  await goal.setGoalSwitchNow(conversationId, 'goal', authored);
+  const batch = await input.offerToolInput(id, conversationId, 'test-tool', 0);
+  expect(batch.messages[0]?.text).toBe(row.text);
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject(authored ? { enabled: true, mode: 'loop' } : { enabled: false, mode: 'goal' });
+});
+
 it.each(['legacy browser claim', 'legacy tool delivery', 'composer browser claim'] as const)(
   'delivers the exact r8 objective with the right Goal controls: %s', async delivery => {
     const conversationId = randomUUID();

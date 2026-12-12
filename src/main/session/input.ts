@@ -1616,8 +1616,17 @@ export function editQueuedInput(id: string, text: string, afterTurn?: boolean): 
     const row = current.find(entry => entry.id === id && entry.state === 'queued' && queuedFollowup(entry) && !entry.recovery);
     if (!row) return false;
     if (current.filter(entry => !terminal(entry)).reduce((sum, entry) => sum + Buffer.byteLength(entry === row ? value : entry.text), 0) > 1024000) throw new Error('Queued messages exceed the text limit');
-    await commit(current.map(entry => entry === row ? { ...row, text: value, authoredSource: 'text',
-      ...(afterTurn === undefined ? {} : { afterTurn }), deliveryText: undefined, autoSkills: undefined } : entry));
+    const edited = { ...row };
+    if (afterTurn !== undefined) edited.afterTurn = afterTurn;
+    if (value !== row.text) {
+      edited.text = value;
+      // A legacy row already defaults to human text. Adding an explicit source
+      // would also give its unchanged objective authority over a saved Goal.
+      if (row.authoredSource !== undefined) edited.authoredSource = 'text';
+      delete edited.deliveryText;
+      delete edited.autoSkills;
+    }
+    await commit(current.map(entry => entry === row ? edited : entry));
     return true;
   });
 }

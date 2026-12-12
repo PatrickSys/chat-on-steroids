@@ -34,7 +34,7 @@ vi.mock('../src/main/connection.js', async (importOriginal) => {
 vi.mock('../src/main/browser.js', () => ({ openInPreferredBrowser: async () => 'chrome.exe', isPreferredBrowserRunning: async () => null }));
 const { defaultConfig, getConfig, initConfigPath, saveConfig } = await import('../src/main/config.js');
 const { initSecretsPath } = await import('../src/main/secrets.js');
-const { initDurableStore, flushDurable, resetDurableForTests, writeDurableNow } = await import('../src/main/durable.js');
+const { initDurableStore, flushDurable, resetDurableForTests, readDurable, writeDurableNow } = await import('../src/main/durable.js');
 const { createSession, getSession, rebindSession, initSessionStore, resetSessionStoreForTests } = await import('../src/main/session/store.js');
 const { registerIpc } = await import('../src/main/ipc.js');
 const { bridgePort, startBridge, stopBridge, stopRecoverySweepTimerForTests } = await import('../src/main/bridge.js');
@@ -2180,6 +2180,43 @@ it.each([
   expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
 });
 
+async function reloadGoalControls() {
+  await flushDurable();
+  goal.restoreGoalObjectives(await readDurable(goal.GOAL_OBJECTIVES_STATE));
+  goal.restoreGoalSwitches(await readDurable(goal.GOAL_SWITCHES_STATE));
+}
+
+it.each(['toggle twice', 'edit message'])('preserves the saved Goal when editing a legacy finish task (%s)', async edit => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, ui: { ...config.ui, finishTool: true } });
+  const conversationId = randomUUID(), time = Date.now();
+  const { id } = await createSession({ title: 'Queued invoice check', conversationId });
+  await post('/events', { conversationId, events: [
+    { kind: 'model_selection', model: 'gpt-6-pro', reasoningEffort: 'pro', time },
+    { kind: 'turn_start', turnId: randomUUID(), time }
+  ] });
+  const row = await input.enqueueInput({ ...message(id, 'loop'), mode: 'finish', afterTurn: false,
+    text: 'Check the first invoice now', objective: String.raw`C:\Team Files\old.md` });
+  const saved = 'Reconcile all invoices';
+  expect(await handlers.get('sessions:objective')!(null, { id, text: saved, mode: 'goal' })).toMatchObject({ ok: true });
+  input.resetInputForTests();
+  await reloadGoalControls();
+  const text = edit === 'toggle twice' ? row.text : 'Check the first two invoices now';
+  for (const afterTurn of edit === 'toggle twice' ? [true, false] : [undefined]) {
+    expect(await handlers.get('sessions:editInput')!(null, { id: row.id, text, afterTurn })).toMatchObject({ ok: true, data: true });
+    expect((await input.listInputs()).find(entry => entry.id === row.id)).toMatchObject({ text, afterTurn: afterTurn ?? false });
+  }
+  const batch = await input.offerToolInput(id, conversationId, 'test-tool', Date.now() + 1, true);
+  expect(batch.messages).toEqual([{ text, images: [] }]);
+  await input.acknowledgeToolInput(id, conversationId, 'test-tool-next', Date.now() + 1000);
+  await reloadGoalControls();
+  const sent = (await input.listInputs()).find(entry => entry.id === row.id);
+  expect(sent).toMatchObject({ state: 'sent', text, afterTurn: false, objective: row.objective });
+  expect(goal.goalObjectiveFor(conversationId)).toBe(saved);
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'goal' });
+  expect(sent?.authoredSource).toBeUndefined();
+});
+
 it.each(['legacy browser claim', 'legacy tool delivery', 'composer browser claim'] as const)(
   'delivers the exact r8 objective with the right Goal controls: %s', async delivery => {
     const conversationId = randomUUID();
@@ -2307,6 +2344,8 @@ it('keeps generated slash-leading checkpoints literal until the user explicitly 
   const offered = await input.offerToolInput(session.id, session.conversationId, 'checkpoint-tool', Date.now(), true);
   expect(offered.messages.map(item => item.text).join('\n')).toContain('/missing Generated check');
   const editable = await input.enqueueInput({ ...message(session.id, 'off'), mode: 'finish', text: '/missing Generated check', authoredSource: 'none' });
+  expect(await input.editQueuedInput(editable.id, editable.text, true)).toBe(true);
+  expect((await input.listInputs()).find(item => item.id === editable.id)?.authoredSource).toBe('none');
   expect(await input.editQueuedInput(editable.id, '/missing Human-selected correction')).toBe(true);
   expect((await input.listInputs()).find(item => item.id === editable.id)?.authoredSource).toBe('text');
 });

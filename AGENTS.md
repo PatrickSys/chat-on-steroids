@@ -652,7 +652,9 @@ and other settings in those homes stay invisible. An approved home keeps its ord
 
 Input `authoredSource` identifies which existing field contains the human request: `text`
 by default, `objective` for generated Goal/workflow openings, and `none` for generated
-checkpoints. Editing a queued message makes its text human-authored again. At the existing
+checkpoints. A timing change keeps the source. Editing generated text makes it human-authored.
+Legacy rows keep their absent source on edits because their text already defaults to human
+input and editing that text gives no authority to a separate queued objective. At the existing
 delivery claim, Core/catalog → selected Skills → project header/optional AGENTS →
 complete task are framed under the existing character/byte limits. Keep Skills complete where
 possible: first reduce AGENTS to 5,000 characters (or its complete shorter text), then shorten

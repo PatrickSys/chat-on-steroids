@@ -2300,7 +2300,10 @@ composition retain their ordinary editing behavior.
   Clearing the composer keeps its captured objective. Send freezes the original objective and
   **every** stage in the first durable payload. Later checkpoints are materialized once after
   the first receipt creates the concrete local session. Until then, the dock projects them
-  from that same input. Retry must retain objective + all stages, never restore only stage one.
+  from that same input.
+- **Retry delivery:** in new and existing chats, retrying a complete plan retains the original
+  objective, its authorship (including absent legacy metadata), all stages and automation settings.
+  The replacement gets a fresh input id and carries no browser claim or receipt.
 - **Existing session:** completion atomically admits all finish checkpoints into the durable
   outbox immediately. New composer text/attachments are not sent by that admission, and clearing
   the composer cannot delete the checkpoints. Edit/delete/reorder uses the ordinary queue.

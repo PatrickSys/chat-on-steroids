@@ -977,6 +977,31 @@ it.each([true, false])('hands plan presentation to queued stages while sending a
   if (!accepted) expect(input.value).toBe('');
 });
 
+it('retries a failed Loop plan in an existing chat with its original objective authorship', async () => {
+  const { w, live, append } = await boot([]);
+  const original: InputEntry = {
+    id: 'failed-invoice-plan', sessionId: summary([]).id, conversationId: 'chat-b', mode: 'auto',
+    objective: String.raw`Fix the invoice report in C:\Team Files\invoice.ts`, authoredSource: 'objective',
+    text: 'Fix the invoice report and test the result', stages: ['Verify the invoice totals'],
+    automation: 'loop', loopAfterTurn: true, model: null, reasoningEffort: null, dueAt: 1, createdAt: 1,
+    state: 'failed', owner: 'document-one', error: 'The ChatGPT editor did not become writable before sending.'
+  };
+  live.inputs = [original];
+  live.automation = 'goal';
+  live.finishHeld = false;
+  (w as any).api.getSessionControls = async () => ({ ok: true, data: { sessionId: original.sessionId,
+    conversationId: original.conversationId, automation: 'goal', objective: 'Check the previous payroll export',
+    activeTurnId: null, finishHeld: false, blocked: '', job: null } });
+  await append([]);
+  w.document.querySelector<HTMLButtonElement>('[aria-label="Retry delivery"]')!.click();
+  await settle();
+  expect(live.sent).toHaveLength(1);
+  expect(live.sent[0]).toMatchObject({ sessionId: original.sessionId, text: original.text, stages: original.stages,
+    objective: original.objective, automation: 'loop', loopAfterTurn: true, authoredSource: 'objective' });
+  expect(live.sent[0]!.id).not.toBe(original.id);
+  expect(live.sent[0]).not.toHaveProperty('owner');
+});
+
 it.each(['delivery', 'model', 'refresh-failed', 'enqueue-failed'])('retries the durable full plan without pasting stage one (%s)', async failure => {
   const { w, live, append } = await boot([], true);
   const api = (w as any).api;
@@ -1005,6 +1030,7 @@ it.each(['delivery', 'model', 'refresh-failed', 'enqueue-failed'])('retries the 
     expect(live.sent[0]).toMatchObject({ text: original.text, objective: original.objective, stages: original.stages,
       automation: 'off', model: original.model, reasoningEffort: 'high', mode: 'auto' });
     expect(live.sent[0]!.id).not.toBe(original.id);
+    expect(live.sent[0]!.authoredSource).toBeUndefined();
     expect(live.sent[0]).not.toHaveProperty('owner');
     expect(w.document.querySelectorAll('#finishQueue .queued-input')).toHaveLength(3);
   }

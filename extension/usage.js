@@ -372,7 +372,7 @@
     const appName = typeof name === 'string' && name.length <= 200 ? name : null;
     return [{ requestId, appId: match[1], linkId: match[2], appName }];
   }
-  function readOrigin(frame, stream = {}) {
+  function readOrigin(frame, stream = {}, envelopeConversation = null) {
       if (!frame || frame.length > 512 * 1024) { stream.header = null; return; }
       const lines = frame.split(/\r?\n/);
       const type = lines.filter(line => line.startsWith('event:')).at(-1)?.slice(6).trim() || 'message';
@@ -428,12 +428,16 @@
       // or more than one — still abstains exactly as before. Measured on the live page and
       // reported in #393; without it `readOrigin` abstained on every turn.
       if (conversations.size > 1) return;
+      // The native Pro socket names the conversation in its enclosing stream item.
+      // An inner ID, if present, must agree before it can affect retained state.
+      const innerConversation = conversations.values().next().value;
+      if (envelopeConversation && ((innerConversation && innerConversation !== envelopeConversation) ||
+          (body?.conversation_id !== undefined && body.conversation_id !== envelopeConversation))) return;
       if (conversations.size === 1) {
-        const seen = conversations.values().next().value;
-        if (stream.conversationId && stream.conversationId !== seen) { stream.conversationId = null; return; }
-        stream.conversationId = seen;
+        if (stream.conversationId && stream.conversationId !== innerConversation) { stream.conversationId = null; return; }
+        stream.conversationId = innerConversation;
       }
-      const conversationId = conversations.size === 1 ? conversations.values().next().value : stream.conversationId;
+      const conversationId = envelopeConversation ?? innerConversation ?? stream.conversationId;
       if (!conversationId) return;
       // Only server metadata in a complete JSON event owns a request id. A key in
       // quoted model text, tool arguments or an unrelated nested object is not proof.
@@ -556,7 +560,7 @@
       } else if (key) streams.delete(key);
       for (const frame of frames) {
         if (!frame.trim()) continue;
-        const origin = readOrigin(frame, stream);
+        const origin = readOrigin(frame, stream, payload.conversation_id);
         if (origin?.conversationId === payload.conversation_id)
           publishOrigin(origin.conversationId, origin.requestIds, Date.now());
         if (namedConversation(frame, payload.conversation_id) === payload.conversation_id) traceIds(frame, payload.conversation_id, stream.traced ??= new Set());

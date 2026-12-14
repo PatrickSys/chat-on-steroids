@@ -90,6 +90,7 @@ import { editReplacement, replacedQuestion } from './edits.js';
 import { takeAutomaticReply } from './automatic-replies.js';
 import { noteRouteRequestSighted } from '../tunnel/route-settle.js';
 import { isChatBlocked } from './blocked-chats.js';
+import { fillNote } from '../../shared/app-notes.js';
 
 interface LiveConversation {
   /** Recording-only workflow continuity, advanced solely by explicit continued turn ends. */
@@ -3337,16 +3338,30 @@ async function recordChatObservationsNow(
 }
 
 /** Records something the app itself decided, e.g. a saved handoff. */
-export async function recordNote(sessionId: string, text: string, continuation?: string): Promise<void> {
+/**
+ * The timeline shows `t(key, args)` instead of the recorded sentence, so the arguments must hold everything the recorded
+ * sentence does (it keeps 4000 characters). A note whose argument is longer than that is recorded without its key and shows
+ * as recorded, in English, rather than shown cut short.
+ */
+const NOTE_ARG_LIMIT = 4000;
+const fitsTranslation = (args: readonly string[] | undefined): boolean => (args ?? []).every(arg => typeof arg === 'string' && arg.length <= NOTE_ARG_LIMIT);
+
+export async function recordNote(sessionId: string, text: string, continuation?: string, translation?: { key: string; args?: string[] }): Promise<void> {
   if (!recordingEnabled()) return;
   await appendEvent(sessionId, {
     time: Date.now(),
     source: 'app',
     kind: 'note',
     message: await storeText(sessionId, text, 4000),
-    ...(continuation ? { continuation } : {})
+    ...(continuation ? { continuation } : {}),
+    ...(translation && fitsTranslation(translation.args) ? { key: translation.key, ...(translation.args?.length ? { args: translation.args } : {}) } : {})
   }).catch(() => undefined);
   notifyChanged(sessionId);
+}
+
+/** A note that can be shown in the person's language: its English sentence is recorded, its key and arguments beside it (#2343). */
+export function recordAppNote(sessionId: string, key: string, args?: string[], continuation?: string): Promise<void> {
+  return recordNote(sessionId, fillNote(key, args), continuation, { key, ...(args ? { args } : {}) });
 }
 
 /**

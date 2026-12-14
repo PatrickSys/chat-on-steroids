@@ -160,14 +160,18 @@ it('reports a failed inspection but only retries it on a later explicit inspecti
 it('bounds simultaneous snapshot contexts and does not start a ninth CLI while all eight are pending', async () => {
   const releases: Array<(entries: CodexPluginRuntimeEntry[]) => void> = [];
   const pending: Array<ReturnType<typeof listSkillLibrary>> = [];
-  runtime.mockImplementation(() => new Promise(resolve => { releases.push(resolve); }));
+  // A CLI start that arrives after cleanup must not stay pending: the snapshot cache is module
+  // state, so a stuck one would hang this attempt and fill a slot the retry needs.
+  let closed = false;
+  runtime.mockImplementation(() => new Promise(resolve => { if (closed) resolve([]); else releases.push(resolve); }));
   try {
     for (let index = 0; index < 8; index++) {
       const home = path.join(directory, `codex-${index}`);
       await fs.mkdir(path.join(home, 'plugins/cache'), { recursive: true });
       vi.stubEnv('CODEX_HOME', home);
       pending.push(listSkillLibrary({ refreshCodexPlugins: true }));
-      await vi.waitFor(() => expect(runtime).toHaveBeenCalledTimes(index + 1));
+      // Each start follows real file reads; a loaded machine can take longer than the 1 s default.
+      await vi.waitFor(() => expect(runtime).toHaveBeenCalledTimes(index + 1), { timeout: 10_000 });
     }
     const extra = path.join(directory, 'codex-overflow');
     await fs.mkdir(path.join(extra, 'plugins/cache'), { recursive: true });
@@ -176,6 +180,7 @@ it('bounds simultaneous snapshot contexts and does not start a ninth CLI while a
     expect((await listSkillLibrary()).skills).toEqual([]);
     expect(runtime).toHaveBeenCalledTimes(8);
   } finally {
+    closed = true;
     releases.forEach(release => release([]));
     await Promise.all(pending);
   }

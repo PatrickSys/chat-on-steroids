@@ -3309,6 +3309,9 @@ visiting unrelated versions; a display caption or denied choice cannot take that
 A visible option, an English label, a remembered release name or “Upgrade required” is not
 entitlement. Do not enumerate every model × effort or create helper tabs to compensate for an
 uncertain catalog. Exact family rules live in `shared/chat-models.ts`.
+Goal, Loop and Plan default to the `latest` preference at High. Resolve it against the native Latest
+version group and confirm its concrete execution id and effort after closing. A family-only catalog
+cannot identify that group. Treat English and Spanish Latest captions as picker navigation labels.
 
 Model-selection diagnostics (#2085) are observation only. `selectModelSettings` retains its boolean
 result and three-argument callers; an optional fourth callback reports bounded phase snapshots from

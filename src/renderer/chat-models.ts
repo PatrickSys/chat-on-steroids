@@ -1,6 +1,6 @@
 import { ui, uiText, t } from './i18n.js';
 import type { ChatModelCatalog } from '../shared/chat-models.js';
-import { chatModelDisplayLabel, DEFAULT_HELPER_CHAT_MODEL, resolveChatModel } from '../shared/chat-models.js';
+import { chatModelDisplayLabel, DEFAULT_HELPER_CHAT_MODEL, LATEST_CHAT_MODEL, resolveChatModel } from '../shared/chat-models.js';
 import type { Config } from '../shared/types.js';
 import type { ReasoningEffort } from '../shared/session.js';
 import { $, el, icon, run } from './dom.js';
@@ -165,6 +165,8 @@ function paintPair(modelId: string, effortId: string, modelValue?: string, effor
   const effort = document.getElementById(effortId) as HTMLSelectElement | null;
   if (!model || !effort) return;
   const models = modelId === 'composerModel' ? composerModels() : catalog.models;
+  const modelChoices = distinctModelChoices(models);
+  if (modelId === 'helperModel') modelChoices.unshift({ id: LATEST_CHAT_MODEL, label: () => t('Latest') });
   // No saved sub-agent default starts workers on ChatGPT's current model. The select says so as
   // Automatic instead of naming a model nothing would use; a model picked there still gets its
   // preferred effort.
@@ -176,7 +178,7 @@ function paintPair(modelId: string, effortId: string, modelValue?: string, effor
     // A saved execution alias is an exact lane request. The family effort union
     // cannot prove which efforts that alias supports. Retain both requested values
     // until the user deliberately selects a family; native selection proves the pair.
-    const modelChoices = [...distinctModelChoices(models), { id: nextModel, label: `${observed.label} · ${nextModel}` }];
+    modelChoices.push({ id: nextModel, label: `${observed.label} · ${nextModel}` });
     if (automaticModel) modelChoices.unshift({ id: '', label: () => t('Automatic') });
     options(model, modelChoices, nextModel);
     const effortChoices = [{ id: nextEffort, label: () => nextEffort ? effortLabel(nextEffort) : t('Keep requested model settings') }];
@@ -191,14 +193,14 @@ function paintPair(modelId: string, effortId: string, modelValue?: string, effor
     nextModel = (preferred ?? models[0]!).id;
     nextEffort = '';
   }
-  const supported = models.find(item => item.id === nextModel)?.efforts;
+  const supported = modelId === 'helperModel' && nextModel === LATEST_CHAT_MODEL
+    ? composerEfforts : models.find(item => item.id === nextModel)?.efforts;
   if (supported && !nextEffort && !allowEmpty) {
     nextEffort = supported.includes('high') ? 'high' : supported[0] ?? '';
   }
-  const modelChoices = distinctModelChoices(models);
   if (automaticModel) modelChoices.unshift({ id: '', label: () => t('Automatic') });
   const effortChoices: Array<{ id: string; label: string | (() => string) }> =
-    (models.find(item => item.id === nextModel)?.efforts ?? []).map(id => ({ id, label: () => effortLabel(id) }));
+    (supported ?? []).map(id => ({ id, label: () => effortLabel(id) }));
   if (allowEmpty || (automaticModel && !nextModel)) effortChoices.unshift({ id: '', label: () => t('Automatic') });
   options(model, modelChoices, nextModel);
   options(effort, effortChoices, nextEffort);

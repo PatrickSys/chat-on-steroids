@@ -41,7 +41,7 @@ it('switches the observed Work surface to Chat once without relying on translate
   expect(await api.prepareChatModelSurface()).toBe(true); expect(click).toHaveBeenCalledTimes(1);
   expect(await api.prepareChatModelSurface()).toBe(true); expect(click).toHaveBeenCalledTimes(1);
 });
-function fixture(versionCaption = '', closeDelay: number | null = 0) {
+function fixture(versionCaption = '', closeDelay: number | null = 0, rowLabels: Record<string, string> = {}) {
   page = new JSDOM('<form><div id="prompt-textarea" contenteditable="true"></div><div data-testid="composer-trailing-actions"><button type="button" aria-haspopup="menu">Denkaufwand</button><button data-testid="send-button">Senden</button></div></form>', { url: 'https://chatgpt.com/', runScripts: 'outside-only' });
   const win = page.window, doc = win.document;
   Object.defineProperty(win.HTMLElement.prototype, 'getClientRects', { value() { return this.hidden ? [] : [{}]; } });
@@ -71,7 +71,7 @@ function fixture(versionCaption = '', closeDelay: number | null = 0) {
         const row = doc.createElement('div'); row.setAttribute('role', 'menuitemradio');
         if (disabled.has(version.id)) row.setAttribute('aria-disabled', 'true');
         const content = doc.createElement('div'), heading = doc.createElement('div'), name = doc.createElement('div');
-        name.textContent = version.displayTextForIntelligence; heading.append(name); content.append(heading); row.append(content);
+        name.textContent = rowLabels[version.id] ?? version.displayTextForIntelligence; heading.append(name); content.append(heading); row.append(content);
         if (versionCaption) { const caption = doc.createElement('div'); caption.textContent = versionCaption; content.append(caption); }
         row.addEventListener('keydown', event => { if (event.key !== 'Enter') return; actions('version'); if (frozen) return;
           state.selectedVersionEntry = version; state.bucketSelections = selections[versions.indexOf(version)]!;
@@ -96,6 +96,32 @@ function fixture(versionCaption = '', closeDelay: number | null = 0) {
   win.eval(fiberSource); win.eval(domSource);
   return { api: (win as any).CLF_DOM, state, props, selections, versions, actions, unreachable, disabled, freeze: () => { frozen = true; } };
 }
+it.each(['Latest', 'El más reciente'])('selects GPT-6.2 through the localized version row (%s)', async badge => {
+  const f = fixture('', 0, { 'gpt-6-2': `GPT-6.2 (${badge})` });
+  f.versions[0]!.displayTextForIntelligence = 'GPT-6';
+  f.versions[0]!.id = 'gpt-6';
+  f.versions[1]!.displayTextForIntelligence = 'GPT-6.2';
+  f.versions[1]!.id = 'gpt-6-2';
+  f.selections[1]![0]!.modelSlug = 'gpt-6-2-instant';
+  f.selections[1]![1]!.modelSlug = 'gpt-6-2-thinking';
+  f.selections[1]![1]!.thinkingEffort = 'extended';
+  for (const lane of f.selections[1]!) Object.assign(lane.category, { modelVersion: 'gpt-6-2', shortLabel: 'GPT-6.2' });
+  expect(await f.api.selectModelSettings('gpt-6-2', 'high')).toBe(true);
+  expect(f.state.currentSelection.modelSlug).toBe('gpt-6-2-thinking');
+});
+
+it.each([['high', 'gpt-6-2-thinking', 2], ['pro', 'gpt-6-pro', 3]] as const)(
+  'resolves Latest with %s to the account picker lane and verifies it after closing', async (effort, model, bucket) => {
+    const f = fixture();
+    Object.assign(f.selections[0]![1]!, { modelSlug: 'gpt-6-2-thinking' });
+    f.selections[0]![2]!.availability.status = 'available';
+    const report = vi.fn();
+    expect(await f.api.selectModelSettings('latest', effort, () => true, report)).toBe(true);
+    expect(f.state.currentBucket).toBe(bucket);
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({
+      outcome: 'confirmed', after: { model, effort }
+    }));
+  });
 it('confirms the exact selected pair without moving through other model versions', async () => {
   const f = fixture('', 30);
   f.freeze(); // Unrelated version changes cannot be completed by this native owner.

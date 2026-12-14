@@ -579,6 +579,7 @@ const configSchema = z.object({
       backend: z.enum(['api', 'chatgpt', 'templates']).optional().default('chatgpt'),
       loopBackend: z.enum(['api', 'chatgpt']).optional().default('chatgpt'),
       helperModel: z.string().trim().min(1).max(80).optional().default(DEFAULT_HELPER_CHAT_MODEL).catch(DEFAULT_HELPER_CHAT_MODEL),
+      helperModelPinned: z.literal(true).optional().catch(undefined),
       helperReasoning: z.enum(REASONING_EFFORTS).optional().default('high').catch('high'),
       // Off when damaged: a reviewer costs a second model pass per step, so nothing turns it on by guess.
       reviewerModel: z.string().trim().max(80).optional().default('').catch(''),
@@ -760,8 +761,8 @@ function conservativeRecoveryConfig(): Config {
  * predecessor, so an install that skipped a release still migrates instead of being stranded on
  * a default two generations old.
  */
-function adoptCurrentGoalPrompt(config: Config): Config {
-  const goal = { ...config.goal };
+function adoptCurrentGoalPrompt(config: Config & { goal: Config['goal'] & { helperModelPinned?: true } }): Config {
+  const { helperModelPinned, ...goal } = config.goal;
   if (SUPERSEDED_GOAL_SYSTEM_PROMPTS.includes(goal.prompt)) goal.prompt = DEFAULT_GOAL_SYSTEM_PROMPT;
   if (SUPERSEDED_GOAL_OBJECTIVE_SYSTEM_PROMPTS.includes(goal.objectivePrompt)) {
     goal.objectivePrompt = DEFAULT_GOAL_OBJECTIVE_SYSTEM_PROMPT;
@@ -769,9 +770,10 @@ function adoptCurrentGoalPrompt(config: Config): Config {
   if (SUPERSEDED_GOAL_LOOP_SYSTEM_PROMPTS.includes(goal.loopPrompt)) {
     goal.loopPrompt = DEFAULT_GOAL_LOOP_SYSTEM_PROMPT;
   }
-  // The same fence for the helper model: only the exact shipped value moves. GPT-5.6 Sol is no longer
-  // in ChatGPT's catalog, so a config still holding it fell back to ChatGPT's selection on every decision.
-  if (goal.helperModel && SUPERSEDED_HELPER_CHAT_MODELS.includes(goal.helperModel)) goal.helperModel = DEFAULT_HELPER_CHAT_MODEL;
+  // The same fence for the helper model: exact shipped values follow the current default.
+  if (!helperModelPinned && goal.helperModel && SUPERSEDED_HELPER_CHAT_MODELS.includes(goal.helperModel)) {
+    goal.helperModel = DEFAULT_HELPER_CHAT_MODEL;
+  }
   return { ...config, goal };
 }
 
@@ -983,7 +985,10 @@ export function effectiveCapabilities(
 async function persistConfig(parsed: Config): Promise<Config> {
   const tmp = `${configPath}.tmp`;
   await fs.mkdir(path.dirname(configPath), { recursive: true });
-  await fs.writeFile(tmp, JSON.stringify(parsed, null, 2), 'utf8');
+  // An explicit choice of a former default must survive the next load.
+  const helperModelPinned = SUPERSEDED_HELPER_CHAT_MODELS.includes(parsed.goal.helperModel ?? '') || undefined;
+  const stored = { ...parsed, goal: { ...parsed.goal, helperModelPinned } };
+  await fs.writeFile(tmp, JSON.stringify(stored, null, 2), 'utf8');
   await fs.rename(tmp, configPath);
   // Only publish the new in-memory state after the durable write succeeded. A disk
   // error must not leave the UI believing settings were saved when they were not.

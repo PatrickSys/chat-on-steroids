@@ -1339,6 +1339,31 @@ describe('a settings file the app cannot read as is', () => {
     expect(await fs.readFile(path.join(dir, saved[0]!), 'utf8')).toBe(content);
   });
 
+  it('drops invalid stored roots without resetting other settings', async () => {
+    await clearBackups();
+    const config = defaultConfig();
+    const goodRoot = { name: 'chatgpt', path: path.join(dir, 'approved') };
+    const content = JSON.stringify({
+      ...config,
+      roots: [{ name: 'ChatGPT', path: dir }, goodRoot, { name: 'broken', path: '' }],
+      readOnly: false,
+      goal: { ...config.goal, prompt: 'My saved goal prompt' },
+      ui: { ...config.ui, chatBrowser: 'netscape', theme: 'light', desktopAsk: 'always' }
+    });
+    await fs.writeFile(file(), content, 'utf8');
+
+    expect(await loadConfig()).toMatchObject({
+      roots: [goodRoot],
+      readOnly: false,
+      capabilities: config.capabilities,
+      goal: { prompt: 'My saved goal prompt' },
+      ui: { chatBrowser: 'chrome', theme: 'light', desktopAsk: 'always' }
+    });
+    const saved = await backups();
+    expect(saved).toHaveLength(1);
+    expect(await fs.readFile(path.join(dir, saved[0]!), 'utf8')).toBe(content);
+  });
+
   it.each([
     ['broken JSON', '{"roots": ['],
     ['the wrong shape', JSON.stringify({ roots: 'not a list' })]

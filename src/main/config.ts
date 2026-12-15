@@ -814,24 +814,32 @@ async function keepUnreadable(raw: string): Promise<void> {
 /**
  * Drops the preferences this version cannot read and parses again (2.1.39). A newer app may save a
  * value an older one does not know — 2.1.38's Firefox as the ChatGPT browser made 2.1.37 throw the
- * whole file away, folders and tunnel included (VM, 2026-10-15). Only keys under `ui` are dropped,
- * each falling back to its default; anything about folders, permissions or the tunnel still sends
- * the file to the conservative recovery below.
+ * whole file away, folders and tunnel included (VM, 2026-10-15). Drop unknown UI preferences
+ * and invalid individual roots. The original stays available for repair; the rest still has to
+ * pass the full schema, including the permissions and tunnel.
  */
-function withoutUnreadablePreferences(value: unknown): { config: Config; dropped: string[] } | null {
+function withoutUnreadableSettings(value: unknown): { config: Config; preferences: string[]; roots: number[] } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const draft = structuredClone(value) as Record<string, unknown>;
-  const dropped: string[] = [];
+  const preferences: string[] = [];
+  const roots: number[] = [];
+  if (Array.isArray(draft.roots)) {
+    draft.roots = draft.roots.filter((root, index) => {
+      if (rootSchema.safeParse(root).success) return true;
+      roots.push(index + 1);
+      return false;
+    });
+  }
   for (let pass = 0; pass < 8; pass++) {
     const parsed = configSchema.safeParse(draft);
-    if (parsed.success) return dropped.length ? { config: parsed.data, dropped } : null;
+    if (parsed.success) return { config: parsed.data, preferences, roots };
     let progressed = false;
     for (const issue of parsed.error.issues) {
       const [section, key] = issue.path;
       const ui = draft.ui;
       if (section !== 'ui' || typeof key !== 'string' || !ui || typeof ui !== 'object' || Array.isArray(ui) || !(key in ui)) return null;
       delete (ui as Record<string, unknown>)[key];
-      dropped.push(`ui.${key}`);
+      preferences.push(`ui.${key}`);
       progressed = true;
     }
     if (!progressed) return null;
@@ -846,9 +854,10 @@ export async function loadConfig(): Promise<Config> {
     // Windows PowerShell 5.1 and older Notepad start UTF-8 files with a byte-order mark; it is not JSON.
     const value: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
     let parsed = configSchema.safeParse(value);
-    const salvaged = parsed.success ? null : withoutUnreadablePreferences(value);
+    const salvaged = parsed.success ? null : withoutUnreadableSettings(value);
     if (salvaged) {
-      logWarn(`Settings kept; these preferences held values this version does not know and use their defaults: ${salvaged.dropped.join(', ')}`);
+      if (salvaged.roots.length) logWarn(`Settings kept; skipped invalid entries in the saved roots list at positions ${salvaged.roots.join(', ')}`);
+      if (salvaged.preferences.length) logWarn(`Settings kept; these preferences held values this version does not know and use their defaults: ${salvaged.preferences.join(', ')}`);
       await keepUnreadable(raw);
       parsed = { success: true, data: salvaged.config } as typeof parsed;
     }

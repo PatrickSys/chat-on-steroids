@@ -417,6 +417,19 @@ describe('MAIN-world usage projection', () => {
     expect(h.posts).toHaveLength(1);
     h.request(); expect(h.posts).toHaveLength(2);
   });
+  it('attributes Pro tool metadata when only the native socket envelope names the conversation', () => {
+    const h = harness(), socket = h.socket();
+    const conversation_id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const request_id = 'wfr_pro_socket_envelope';
+    const encoded_item = `event: delta\ndata: ${JSON.stringify({
+      p: '', o: 'add', v: { message: { metadata: { request_id } } }
+    })}\n\n`;
+    socket.receive([{ type: 'message', payload: { type: 'conversation-turn-stream', payload: {
+      type: 'stream-item', conversation_id, encoded_item
+    } } }]);
+    expect(h.posts).toEqual([{ type: 'cos-request-origin', conversationId: conversation_id,
+      requestIds: [request_id], observedAt: expect.any(Number) }]);
+  });
   it('rejects foreign sockets, contradictory envelopes and request IDs hidden in model text', () => {
     const h = harness(), socket = h.socket();
     const conversation_id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';

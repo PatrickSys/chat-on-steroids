@@ -42,6 +42,12 @@ it('keeps a saved helper model and reasoning the account offers', () => {
   expect(refreshForUnoffered).not.toHaveBeenCalled();
 });
 
+it('keeps the default Latest and High preference for native picker resolution', () => {
+  state.goal = {};
+  expect(goalHelperSelection()).toEqual({ model: 'latest', reasoningEffort: 'high' });
+  expect(refreshForUnoffered).not.toHaveBeenCalled();
+});
+
 it('asks for a fresh catalog when the stored one lacks the saved helper model', () => {
   state.goal = { helperModel: '6', helperReasoning: 'pro' };
   goalHelperSelection();
@@ -95,17 +101,12 @@ it('names the model the helper will actually use in progress, not the unusable s
   expect(goalProgressFor('goal').model).toBe('gpt-5.6-sol');
 });
 
-it('logs a fallback from the untouched default helper as info, and from a chosen model as a warning', async () => {
-  // The built-in default is no choice of the user's. Its fallback counted as a problem in Activity on
-  // every start for accounts without it (2.1.29 pre-release check).
+it('logs fallback from an explicitly chosen unavailable model as a warning', async () => {
   const { getLog } = await import('../src/main/logger.js');
   const level = (model: string) => getLog().filter(entry => entry.message.includes(`helper model "${model}"`)).at(-1)?.level;
   state.models = [{ id: 'gpt-5-5-thinking', label: '5.5', efforts: ['medium', 'high'] }];
-  state.goal = { helperModel: 'gpt-6', helperReasoning: 'high' };
-  expect(goalHelperSelection()).toEqual({ model: null, reasoningEffort: 'high' });
-  expect(level('gpt-6')).toBe('info');
   state.goal = { helperModel: 'gpt-5-4-thinking', helperReasoning: 'high' };
-  goalHelperSelection();
+  expect(goalHelperSelection()).toEqual({ model: null, reasoningEffort: 'high' });
   expect(level('gpt-5-4-thinking')).toBe('warn');
 });
 

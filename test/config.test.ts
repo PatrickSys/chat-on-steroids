@@ -966,7 +966,7 @@ describe('shipped defaults', () => {
 describe('the goal loop settings', () => {
   it('keeps helper settings independent from the API and preserves a chosen idle tab budget', async () => {
     const config = defaultConfig();
-    expect(config.goal).toMatchObject({ helperModel: 'gpt-6', helperReasoning: 'high', model: DEFAULT_GOAL_MODEL });
+    expect(config.goal).toMatchObject({ helperModel: 'latest', helperReasoning: 'high', model: DEFAULT_GOAL_MODEL });
     await saveConfig({ ...config, ui: { ...config.ui, tabsToKeepOpen: 7 }, goal: {
       ...config.goal, model: 'provider/api-model', reasoning: 'low', helperModel: 'account-browser-model', helperReasoning: 'medium'
     } });
@@ -1000,12 +1000,15 @@ describe('the goal loop settings', () => {
     expect(loaded.goal.helperModel).toBe(defaultConfig().goal.helperModel);
   });
 
-  it('moves the exact superseded helper models to GPT-6 and keeps any other choice', async () => {
-    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, helperModel: 'gpt-5.6-sol', helperReasoning: 'medium' } });
-    // GPT-5.6 Sol is no longer in ChatGPT's catalog; the untouched shipped value adopts the current default.
-    expect((await loadConfig()).goal).toMatchObject({ helperModel: 'gpt-6', helperReasoning: 'medium' });
-    // 2.1.31's own shipped lane alias adopts the family too, so Settings shows one GPT-6 (#1217).
-    await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, helperModel: 'gpt-6-thinking', helperReasoning: 'high' } });
+  it('moves old shipped helper models to Latest and persists an explicit GPT-6 choice', async () => {
+    const config = defaultConfig();
+    for (const helperModel of ['gpt-5.6-sol', 'gpt-6-thinking', 'gpt-6']) {
+      await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({
+        ...config, goal: { ...config.goal, helperModel, helperReasoning: 'medium' }
+      }));
+      expect((await loadConfig()).goal).toMatchObject({ helperModel: 'latest', helperReasoning: 'medium' });
+    }
+    await saveConfig({ ...config, goal: { ...config.goal, helperModel: 'gpt-6', helperReasoning: 'high' } });
     expect((await loadConfig()).goal).toMatchObject({ helperModel: 'gpt-6', helperReasoning: 'high' });
     await saveConfig({ ...defaultConfig(), goal: { ...defaultConfig().goal, helperModel: 'gpt-5-6-thinking' } });
     expect((await loadConfig()).goal.helperModel).toBe('gpt-5-6-thinking');
@@ -1033,7 +1036,7 @@ describe('the goal loop settings', () => {
       loopBackend: 'chatgpt',
       includeToolCalls: false,
       impulseMinutes: 0,
-      helperModel: 'gpt-6',
+      helperModel: 'latest',
       helperReasoning: 'high',
       reviewerModel: '',
       enabled: true,
@@ -1181,7 +1184,7 @@ describe('the goal loop settings', () => {
       loopBackend: 'chatgpt',
       includeToolCalls: false,
       impulseMinutes: 0,
-      helperModel: 'gpt-6',
+      helperModel: 'latest',
       helperReasoning: 'high',
       reviewerModel: '',
       enabled: false,

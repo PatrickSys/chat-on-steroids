@@ -3724,6 +3724,16 @@ var CLF_DOM = (() => {
   }
 
   const normalizeModelLabel = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}.]/gu, '');
+  const latestLabel = /^(?:latest|el más reciente)$/iu;
+  const latestSuffix = /\s*\((?:latest|el más reciente)\)$/iu;
+  const pickerLabel = value => value.normalize('NFKC').replace(/\s+/gu, ' ').trim();
+  const marksLatest = value => latestLabel.test(value) || latestSuffix.test(value);
+  const modelName = value => normalizeModelLabel(pickerLabel(value).replace(latestSuffix, '')
+    .replace(/^gpt[-\s]*(\d+)-(\d+)$/iu, 'GPT-$1.$2'));
+  function latestPickerVersion(state) {
+    const matches = state?.versions.filter(version => version.id.toLowerCase() === 'latest' || marksLatest(pickerLabel(version.label)));
+    return matches?.length === 1 ? matches[0].id : null;
+  }
   /** One bounded read through the existing MAIN-world helper; no provider API or setters. */
   function readPickerState() {
     return new Promise(resolve => {
@@ -3787,16 +3797,21 @@ var CLF_DOM = (() => {
     return observed.length === 1 ? observed[0] : candidates.length === 1 && !candidates[0].matches(reported) ? candidates[0] : null;
   }
   /** Match the row's leading name, excluding secondary captions and decorations. */
-  function pickerVersionNamed(row, expected) {
-    const text = node => String(node.textContent || '').replace(/\s+/g, ' ').trim();
-    const name = expected.replace(/\s+/g, ' ').trim();
+  function pickerVersionRank(row, expected) {
+    const text = node => pickerLabel(node.textContent || '');
+    const name = pickerLabel(expected);
+    const normalized = modelName(name);
+    let rank = 0;
     for (let node = row, depth = 0; node && depth < 8; depth++) {
-      if (text(node) === name) return true;
+      const actual = text(node);
+      if (actual === name) return 3;
+      if ((latestLabel.test(name) && marksLatest(actual)) || (latestLabel.test(actual) && marksLatest(name))) rank = Math.max(rank, 2);
+      if (normalized && modelName(actual) === normalized) rank = Math.max(rank, 1);
       node = [...node.childNodes].find(child => text(child) &&
         (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.ELEMENT_NODE &&
           !child.matches('svg,[hidden],[aria-hidden="true"],[inert]')));
     }
-    return false;
+    return rank;
   }
   function modelPickerAccess(stillCurrent, observe = () => {}, progress = () => {}) {
     const read = async () => { const value = await readPickerState(); observe(value); return value; };
@@ -3939,10 +3954,16 @@ var CLF_DOM = (() => {
         const homeLabel = home && home !== version ? before.versions.find(v => v.id === home)?.label : undefined;
         if (home && home !== version && !homeLabel) return null;
         const option = await wait(() => {
-          const rows = versionRows().filter(node => pickerVersionNamed(node, label) && node.getAttribute('aria-disabled') !== 'true');
+          const enabled = versionRows().filter(node => node.getAttribute('aria-disabled') !== 'true');
+          const matching = name => {
+            const ranked = enabled.map(node => ({ node, rank: pickerVersionRank(node, name) }));
+            const best = Math.max(0, ...ranked.map(entry => entry.rank));
+            return best ? ranked.filter(entry => entry.rank === best).map(entry => entry.node) : [];
+          };
+          const rows = matching(label);
           // The way back must be as usable as the way out: exactly one enabled row, as restoring requires.
-          const back = homeLabel ? versionRows().filter(node => pickerVersionNamed(node, homeLabel) && node.getAttribute('aria-disabled') !== 'true') : [];
-          return rows.length === 1 && (!homeLabel || back.length === 1) ? rows[0] : null;
+          const back = homeLabel ? matching(homeLabel) : [];
+          return rows.length === 1 && (!homeLabel || (back.length === 1 && back[0] !== rows[0])) ? rows[0] : null;
         }, listWasOpen ? 600 : 3000);
         if (!key(option, 'Enter')) return null;
         return state(next => next.version === version && !versionRows().length);
@@ -4158,6 +4179,9 @@ var CLF_DOM = (() => {
   }, '');
   async function selectModelSettings(model, effort, stillCurrent = () => true, diagnostic, onCatalog) {
     modelSelectionWhy = '';
+    const latest = model === 'latest';
+    const matchesExact = (state, choice) => !model || (latest ? latestPickerVersion(state) === state?.version
+      : choice.id === model || choice.familyId === model);
     const started = Date.now(), pair = choice => choice ? { model: choice.id, effort: choice.effort } : null;
     const trace = { attempt: 1, phase: 'passive', outcome: 'pending', failure: null, failedPhase: null, failedVersion: null,
       requested: { model: model || null, effort: effort || null }, resolved: null,
@@ -4193,6 +4217,7 @@ var CLF_DOM = (() => {
       const current = after?.choices.find(choice => choice.bucket === after.currentBucket);
       if (!stillCurrent()) return selectionFailed('the chat changed meanwhile', 'owner-lost');
       return after?.version === version && current?.available === true &&
+        (!latest || latestPickerVersion(after) === version) &&
         current.id === expected.id && current.familyId === expected.familyId &&
         current.effort === expected.effort && nativeReasoningMatches(current.effort, nativeOwned || nativeReasoningOwned()) ||
         selectionFailed('the model or reasoning effort changed after closing the picker', 'changed');
@@ -4210,7 +4235,7 @@ var CLF_DOM = (() => {
         const now = passive?.choices.find(choice => choice.bucket === passive.currentBucket);
         nativeOwned = nativeOwned || nativeReasoningOwned();
         if (!stillCurrent()) return selectionFailed('the chat changed meanwhile', 'owner-lost');
-        if (now?.available && (!model || now.id === model || now.familyId === model) &&
+        if (now?.available && matchesExact(passive, now) &&
             (!effort || now.effort === effort) && nativeReasoningMatches(now.effort, nativeOwned)) {
           trace.resolved = pair(now); trace.selected = pair(now); return stillCurrent();
         }
@@ -4226,7 +4251,7 @@ var CLF_DOM = (() => {
           const passive = await readPickerState(); observe(passive);
           const now = passive?.choices.find(choice => choice.bucket === passive.currentBucket);
           nativeOwned = nativeOwned || nativeReasoningOwned();
-          if (stillCurrent() && now?.available && (!model || now.id === model || now.familyId === model) &&
+          if (stillCurrent() && now?.available && matchesExact(passive, now) &&
               (!effort || now.effort === effort) && nativeReasoningMatches(now.effort, nativeOwned)) {
             trace.resolved = pair(now); trace.selected = pair(now);
             phase('close'); const closed = trace.closed = await ui.close();
@@ -4244,7 +4269,7 @@ var CLF_DOM = (() => {
       // versions can reset it or fail unnecessarily. Captions and denied choices
       // do not qualify, and native closure still has to succeed.
       const current = original.choices.find(choice => choice.bucket === original.currentBucket);
-      if (current?.available && (current.id === model || current.familyId === model) &&
+      if (current?.available && model && matchesExact(original, current) &&
           (!effort || current.effort === effort)) {
         trace.resolved = pair(current); trace.selected = pair(current);
         phase('close'); const closed = trace.closed = await ui.close();
@@ -4257,12 +4282,14 @@ var CLF_DOM = (() => {
       try {
         // Exact provider slug is preferred. Existing saved display slugs may resolve
         // only to an actually observed, available pair; never to an account default.
-        const name = normalizeModelLabel(model);
+        const name = model ? modelName(model) : '';
+        const latestVersion = latest ? latestPickerVersion(original) : null;
         // Effort only keeps the current model: its efforts, never another model's (CodeRabbit on #1972).
         // An unreadable current model offers nothing, so the request stays unconfirmed.
-        const modelRank = choice => !model ? (current?.familyId && choice.familyId === current.familyId ? 2 : 0)
+        const modelRank = (state, choice) => latest ? (latestVersion === state.version ? 2 : 0)
+          : !model ? (current?.familyId && choice.familyId === current.familyId ? 2 : 0)
           : choice.familyId === model || choice.id === model ? 2
-          : name && normalizeModelLabel(choice.familyLabel) === name ? 1 : 0;
+          : name && modelName(choice.familyLabel) === name ? 1 : 0;
         // Every available choice of the requested model, read once across versions, so the effort
         // can be resolved against what the account actually offers before anything is moved.
         const offered = [], seen = [], skipped = [];
@@ -4274,7 +4301,7 @@ var CLF_DOM = (() => {
         // can leave the picker with no row to come back by (#2305), so it is only taken when the request needs it.
         // A model-only request takes the opening version's choices of that one model; the later rules still pick
         // among them (the current lane first) and keep the ambiguity checks.
-        const exactHere = original.choices.filter(choice => choice.available && modelRank(choice) === 2);
+        const exactHere = original.choices.filter(choice => choice.available && modelRank(original, choice) === 2);
         const direct = effort ? exactHere.filter(choice => choice.effort === effort)
           : model && new Set(exactHere.map(choice => choice.familyId)).size === 1 ? exactHere : [];
         if (direct.length === 1 || (!effort && direct.length > 1)) {
@@ -4282,6 +4309,7 @@ var CLF_DOM = (() => {
           for (const choice of direct) offered.push({ version: original.version, choice, rank: 2 });
         } else
         for (const version of [original.versions.find(v => v.id === original.version), ...original.versions.filter(v => v.id !== original.version)].filter(Boolean)) {
+          if (latest && version.id !== latestVersion) continue;
           phase('enumerate-version', version.id);
           // A version with no row to open (#2305: older models sit in a submenu) is skipped and named, not fatal.
           // The opening version is read as it stands, never opened: with no usable row for it there would be no way
@@ -4296,12 +4324,12 @@ var CLF_DOM = (() => {
           }
           for (const choice of state.choices) {
             seen.push(choice);
-            const rank = choice.available ? modelRank(choice) : 0;
+            const rank = choice.available ? modelRank(state, choice) : 0;
             if (rank) offered.push({ version: version.id, choice, rank });
           }
         }
         // A successful selection can still have read only part of the account catalog (#2305).
-        if (catalog && complete && !skipped.length && catalog.size) discovered = [...catalog.values()];
+        if (!latest && catalog && complete && !skipped.length && catalog.size) discovered = [...catalog.values()];
         /*
          * An effort the account no longer offers resolves to the nearest one it does.
          *

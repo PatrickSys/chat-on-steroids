@@ -148,9 +148,7 @@ it('keeps an unknown non-Latin saved worker model unverified instead of matching
   expect(model.value).toBe('完全不同'); expect(model.selectedOptions[0]!.disabled).toBe(true);
 });
 
-it('shows the built-in Goal, Loop and Plan model as the one GPT-6 the picker lists (#1217)', async () => {
-  // 2.1.31 test round: the default was the lane alias gpt-6-thinking, so this select listed "GPT-6" and
-  // a selected "GPT-6 · gpt-6-thinking" with its internal id on every fresh install.
+it('defaults the Goal, Loop and Plan model to Latest and keeps one explicit GPT-6 option', async () => {
   dom = new JSDOM(await readFile('src/renderer/index.html', 'utf8'));
   vi.stubGlobal('window', dom.window); vi.stubGlobal('document', dom.window.document);
   const models = [
@@ -160,8 +158,8 @@ it('shows the built-in Goal, Loop and Plan model as the one GPT-6 the picker lis
   const { initChatModels, applyChatModels } = await import('../src/renderer/chat-models.js');
   initChatModels(); applyChatModels({ multiAgent: {}, goal: {} } as Config); await Promise.resolve(); await Promise.resolve();
   const helper = dom.window.document.getElementById('helperModel') as HTMLSelectElement;
-  expect([...helper.options].map(option => option.textContent)).toEqual(['GPT-6', 'GPT-5.6']);
-  expect(helper.value).toBe('gpt-6');
+  expect([...helper.options].map(option => option.textContent)).toEqual(['Latest', 'GPT-6', 'GPT-5.6']);
+  expect(helper.value).toBe('latest');
   expect((dom.window.document.getElementById('helperReasoning') as HTMLSelectElement).value).toBe('high');
 });
 
@@ -485,8 +483,7 @@ it('uses observed account choices, preserves unverified defaults, and clears inc
   expect(dom.window.document.getElementById('workerModelVerification')!.title)
     .toBe("This ChatGPT account doesn't offer this model, so ChatGPT's current model is used.");
   expect(dom.window.document.getElementById('helperModelVerification')!.hasAttribute('hidden')).toBe(true);
-  // The built-in helper default is the GPT-6 family; this account lists it as gpt-6-thinking, which it resolves to.
-  expect(select('helperModel').value).toBe('gpt-6-thinking');
+  expect(select('helperModel').value).toBe('latest');
   // Selects without the badge still say so in the option itself.
   applyChatModels({ multiAgent: { defaultModel: 'unseen', defaultReasoning: 'high' }, goal: { helperModel: 'first', helperReasoning: 'ultra' } } as Config);
   await Promise.resolve();

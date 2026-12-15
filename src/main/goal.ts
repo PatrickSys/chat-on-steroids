@@ -52,7 +52,7 @@ import { GOAL_MARKER_INSTRUCTION, templateGoalDecision, toolCallFootnote } from 
 import type { GoalBackend } from '../shared/types.js';
 import { defaultConfig, getConfig } from './config.js';
 import { getChatModels, refreshForUnoffered } from './chat-models.js';
-import { DEFAULT_HELPER_CHAT_MODEL, resolveChatModel } from '../shared/chat-models.js';
+import { DEFAULT_HELPER_CHAT_MODEL, LATEST_CHAT_MODEL, resolveChatModel } from '../shared/chat-models.js';
 import type { ReasoningEffort } from '../shared/session.js';
 import { writeDurableNow, writeDurableSnapshotSoon, writeDurableSoon } from './durable.js';
 import { goalHelperPromptLimit, noteGoalHelperUnanswered, resetGoalHelperSizeForTests } from './goal-helper-size.js';
@@ -2290,7 +2290,8 @@ export function goalHelperSelection(): HelperSelection {
     }
     return { model: null, reasoningEffort: null };
   }
-  if (!models.length) return { model, reasoningEffort };
+  // The catalog stores execution families and cannot prove which ones the live Latest group holds.
+  if (!models.length || model === LATEST_CHAT_MODEL) return { model, reasoningEffort };
   const notes: string[] = [];
   // A saved display label resolves to its unique observed family — the same rule the
   // Settings selects apply before showing the badge. Exact ids and lane aliases keep

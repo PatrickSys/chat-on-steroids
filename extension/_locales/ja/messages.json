@@ -1073,6 +1073,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "プロバイダーの応答がサイズ上限を超えました。別の継続モデルを選択するか、より短い応答を依頼してください。"
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "ゴール/ループにタスクを入力してください。実行するエージェントにファイルパスが必要な場合は、指示に含めてください。"
+  },
   "content_goal_error_no_api_key": {
     "message": "継続プロバイダーの API キーが設定されていません。設定で追加するか、ChatGPT の継続ソースを選択してください。"
   },

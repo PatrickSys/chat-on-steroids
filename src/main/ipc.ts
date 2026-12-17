@@ -85,6 +85,7 @@ import {
   GOAL_REASONING_LEVELS,
   type AppState,
   type Config,
+  type GoalMode,
   type SettingsBackupChoice
 } from '../shared/types.js';
 import { MAX_GOAL_SYSTEM_PROMPT_CHARS } from '../shared/goal.js';
@@ -96,7 +97,7 @@ import { UI_LANGUAGES } from '../shared/ui-language.js';
 import { CHATGPT_PROJECT_ID, PROJECT_COLORS } from '../shared/projects.js';
 import { chatgptProjectChoices } from './chatgpt-project-catalog.js';
 import { bridgePortSelection } from './bridge-ports.js';
-import { clearAllGoalSwitches, persistMasterGoalStopNow, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalSwitchFor, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
+import { clearAllGoalSwitches, persistMasterGoalStopNow, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalObjectiveFor, goalSwitchFor, previewGoalSwitch, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
 import { forgetExposedSurface } from './mcp/server.js';
 import { runningToolActivity } from './mcp/call-context.js';
 import { onBackgroundExecChange, runningExecProcesses, stopExecProcess } from './codex/ownership.js';
@@ -839,6 +840,14 @@ export function personsMessage(entry: InputEntry): boolean {
   // while the finish's generated checkpoints carry no authored text (CodeRabbit on #1981).
   return !entry.opening && !entry.recovery && !entry.continuedFrom && !entry.purpose && !entry.finishOwner &&
     (entry.authoredSource ?? 'text') !== 'none';
+}
+
+/** A legacy Loop row may deliver its message without replacing a different saved Goal.
+ * Use the same rule for the executor's instructions and the chat's controls. */
+function preservesSavedGoal(savedObjective: string, currentMode: GoalMode, automation: InputEntry['automation'],
+  { authoredSource, objective }: Pick<InputEntry, 'authoredSource' | 'objective'>): boolean {
+  return currentMode === 'goal' && automation === 'loop' && authoredSource === undefined && objective !== undefined &&
+    !!savedObjective && savedObjective !== objective;
 }
 
 export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall: () => void, syncTrayVisibility?: () => void): void {
@@ -2989,9 +2998,21 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
         await clearProjectNote(entry.sessionId).catch(error => logWarn(`projects: could not mark the folder note sent for ${entry.sessionId}: ${String(error)}`));
       return getConfig().sessions.record ? recordDeliveredInput(entry, anchorCommitted) : true;
     },
-    prepareText: async (entry, limits, authored) => {
-      const control = entry.conversationId ? goalSwitchFor(entry.conversationId) : getConfig().goal;
-      const mode = entry.automation ?? (control.enabled ? control.mode : 'off');
+    prepareText: async (entry, limits, authored, earlierAutomation) => {
+      const { conversationId } = entry;
+      let control: { enabled: boolean; mode: GoalMode } = conversationId ? goalSwitchFor(conversationId) : getConfig().goal;
+      let savedObjective = conversationId ? goalObjectiveFor(conversationId) : '';
+      if (conversationId) {
+        // The outbox will apply these controls in order after reserving the batch.
+        for (const earlier of earlierAutomation) {
+          const { automation, objective } = earlier;
+          if (!automation || preservesSavedGoal(savedObjective, control.mode, automation, earlier)) continue;
+          control = previewGoalSwitch(conversationId, control, automation === 'off' ? control.mode : automation, automation !== 'off');
+          savedObjective = objective ?? savedObjective;
+        }
+      }
+      const keepCurrent = preservesSavedGoal(savedObjective, control.mode, entry.automation, entry);
+      const mode = keepCurrent || !entry.automation ? (control.enabled ? control.mode : 'off') : entry.automation;
       const text = mode === 'goal' && goalBackendFor('goal') === 'templates' && !entry.text.includes(GOAL_MARKER_INSTRUCTION)
         ? entry.text + GOAL_MARKER_INSTRUCTION : entry.text;
       // Only the opening user input owns executor setup. Existing chats, queued
@@ -3003,10 +3024,16 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
           ? prepareSkillFollowup(text, authored, limits, entry, personsMessage(entry) && !!entry.sessionId && (await getSession(entry.sessionId))?.projectNotePending === true)
           : text;
     },
-    applyAutomation: async (conversationId, automation, phase, objective, loopAfterTurn) => {
+    applyAutomation: async (conversationId, automation, phase, settings) => {
       // This message supersedes the old final; never pick that old final up merely
       // because the composer enabled Goal for the next turn.
-      const mode = automation === 'off' ? goalSwitchFor(conversationId).mode : automation;
+      const currentMode = goalSwitchFor(conversationId).mode;
+      if (phase === 'before-send' && preservesSavedGoal(goalObjectiveFor(conversationId), currentMode, automation, settings)) {
+        await setGoalReplyActiveNow(conversationId, false);
+        return;
+      }
+      const { objective, loopAfterTurn } = settings;
+      const mode = automation === 'off' ? currentMode : automation;
       // Reserve switch ordering immediately, before awaiting another ledger write.
       // A user Off arriving during persistence must remain later than this attempt.
       const switchWrite = setGoalSwitchNow(conversationId, mode, automation !== 'off', loopAfterTurn, "the app's message settings");

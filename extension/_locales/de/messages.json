@@ -1106,6 +1106,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "Die Antwort des Anbieters hat das Größenlimit überschritten. Wähle ein anderes Modell für die Fortsetzung oder verlange kürzere Antworten."
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "Gib die Aufgabe in Goal/Loop ein. Füge den Dateipfad zu den Anweisungen hinzu, wenn der ausführende Agent ihn benötigt."
+  },
   "content_goal_error_no_api_key": {
     "message": "Für den Anbieter der Fortsetzung ist kein API-Schlüssel eingerichtet. Füge in den Einstellungen einen hinzu oder wähle ChatGPT als Quelle für die Fortsetzung."
   },

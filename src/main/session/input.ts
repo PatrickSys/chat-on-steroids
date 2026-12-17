@@ -279,6 +279,7 @@ export interface ToolInputBatch {
   reminder: string;
 }
 export interface InputActivity { possible: boolean; exact: boolean; model?: 'pro' | 'other' | 'unknown'; turnId?: string }
+type InputAutomation = Pick<InputEntry, 'automation' | 'objective' | 'loopAfterTurn' | 'authoredSource'>;
 type InputDeliveryHooks = {
   recoveryAllowed?: (sessionId: string, conversationId: string) => boolean;
   /** Whether running calls still hold this chat's automatic Continue; without it, any call does. */
@@ -289,8 +290,10 @@ type InputDeliveryHooks = {
   /** Trust an exact CoS composer opening under the same session-policy fence as Trust IPC. */
   trustOpening?: (sessionId: string, conversationId: string) => Promise<boolean>;
   recordDelivered?: (entry: Readonly<InputEntry>, anchorCommitted: (seq: number) => void) => Promise<boolean>;
-  prepareText?: (entry: Readonly<InputEntry>, limits: PromptLimits, authored: string) => string | Promise<string>;
-  applyAutomation: (conversationId: string, automation: NonNullable<InputArgs['automation']>, phase: 'before-send' | 'after-send', objective?: string, loopAfterTurn?: boolean) => Promise<void>;
+  prepareText?: (entry: Readonly<InputEntry>, limits: PromptLimits, authored: string,
+    earlierAutomation: readonly Readonly<InputAutomation>[]) => string | Promise<string>;
+  applyAutomation: (conversationId: string, automation: NonNullable<InputArgs['automation']>, phase: 'before-send' | 'after-send',
+    settings: Pick<InputEntry, 'objective' | 'loopAfterTurn' | 'authoredSource'>) => Promise<void>;
   changed: () => void;
   /** What the browser side looked like, for the log line of a message no browser picked up (#1878). */
   pickupContext?: () => string;
@@ -945,12 +948,15 @@ async function transition(current: InputEntry[], next: InputEntry[], automated: 
         ? 'Message sent, but automation was not confirmed. Check its chat settings.'
         : 'Automation was not confirmed; this message was not sent. Send again to retry.' } : entry;
     }));
-    for (const entry of automated) await deliveryHooks.applyAutomation(entry.conversationId!, entry.automation!, phase, entry.objective, entry.loopAfterTurn);
+    for (const entry of automated) {
+      const { objective, loopAfterTurn, authoredSource } = entry;
+      await deliveryHooks.applyAutomation(entry.conversationId!, entry.automation!, phase, { objective, loopAfterTurn, authoredSource });
+    }
   }
   await commit(next);
 }
 /** Freeze the exact transport bytes with its durable claim, never the authored enqueue payload. */
-async function prepare(entry: InputEntry, suffix = ''): Promise<InputEntry> {
+async function prepare(entry: InputEntry, suffix = '', earlierAutomation: readonly Readonly<InputAutomation>[] = []): Promise<InputEntry> {
   if (entry.purpose === 'decision') return entry;
   // Generated openings and plans cannot replace the user's complete request.
   // Keep the authored text intact; freeze the complete objective in the same
@@ -963,7 +969,7 @@ async function prepare(entry: InputEntry, suffix = ''): Promise<InputEntry> {
   const mandatoryOverhead = `${TOOL_INPUT_HEADER}\n\n${finishInstruction(getConfig().ui.finishLeadMinutes)}`;
   const deliveryText = entry.deliveryText ?? await deliveryHooks?.prepareText?.({ ...entry, text: text + suffix }, {
     maxChars: MAX_CHATGPT_MESSAGE_CHARS, maxBytes: TOOL_INPUT_TEXT_BYTES - Buffer.byteLength(mandatoryOverhead)
-  }, entry.authoredSource === 'none' ? '' : entry.authoredSource === 'objective' ? entry.objective ?? '' : entry.text) ?? text + suffix;
+  }, entry.authoredSource === 'none' ? '' : entry.authoredSource === 'objective' ? entry.objective ?? '' : entry.text, earlierAutomation) ?? text + suffix;
   // A single input must fit the tool envelope by itself. Aggregate batching below
   // may defer a second input, but cannot silently defer an individually impossible one.
   const envelope = `${TOOL_INPUT_HEADER}${deliveryText}\n\n${finishInstruction(getConfig().ui.finishLeadMinutes)}`;
@@ -1612,8 +1618,17 @@ export function editQueuedInput(id: string, text: string, afterTurn?: boolean): 
     const row = current.find(entry => entry.id === id && entry.state === 'queued' && queuedFollowup(entry) && !entry.recovery);
     if (!row) return false;
     if (current.filter(entry => !terminal(entry)).reduce((sum, entry) => sum + Buffer.byteLength(entry === row ? value : entry.text), 0) > 1024000) throw new Error('Queued messages exceed the text limit');
-    await commit(current.map(entry => entry === row ? { ...row, text: value, authoredSource: 'text',
-      ...(afterTurn === undefined ? {} : { afterTurn }), deliveryText: undefined, autoSkills: undefined } : entry));
+    const edited = { ...row };
+    if (afterTurn !== undefined) edited.afterTurn = afterTurn;
+    if (value !== row.text) {
+      edited.text = value;
+      // A legacy row already defaults to human text. Adding an explicit source
+      // would also give its unchanged objective authority over a saved Goal.
+      if (row.authoredSource !== undefined) edited.authoredSource = 'text';
+      delete edited.deliveryText;
+      delete edited.autoSkills;
+    }
+    await commit(current.map(entry => entry === row ? edited : entry));
     return true;
   });
 }
@@ -1714,7 +1729,7 @@ export function setInputAutomation(id: string, automation: NonNullable<InputArgs
       // Mode changes preserve the chat's current objective. Only the delivery
       // transition transfers the opening text; an old outbox row must not overwrite
       // an objective the user edited after this message was delivered.
-      await deliveryHooks.applyAutomation(conversationId, mode, entry.state === 'sent' ? 'after-send' : 'before-send', undefined, delivery);
+      await deliveryHooks.applyAutomation(conversationId, mode, entry.state === 'sent' ? 'after-send' : 'before-send', { loopAfterTurn: delivery });
     }
     return true;
   });
@@ -2864,6 +2879,7 @@ export function offerToolInput(sessionId: string | null | undefined, conversatio
     const head = ordered(current).find(row => row.sessionId === sessionId && !row.scheduled && queuedFollowup(row) &&
       ['queued', 'tool'].includes(row.state) && !terminal(toolInputReceipt(row, sessionId, conversationId, startedAt)));
     const delivered: string[] = [];
+    const automated: InputEntry[] = [];
     let inputTaken = false;
     let payloadBytes = Buffer.byteLength(TOOL_INPUT_HEADER);
     let payloadImages = 0;
@@ -2892,7 +2908,7 @@ export function offerToolInput(sessionId: string | null | undefined, conversatio
       // Inject now message from the current tool response. Their own FIFO is unchanged.
       if ((entry.state === 'queued' && (entry.mode === 'finish' || entry.mode === 'auto')) || entry.state === 'tool') {
         let prepared: InputEntry;
-        try { prepared = await prepare({ ...entry, conversationId }); }
+        try { prepared = await prepare({ ...entry, conversationId }, '', automated); }
         catch (error) { return { ...entry, state: 'failed', error: (error as Error).message.slice(0, 200) }; }
         const message = prepared.deliveryText ?? prepared.text;
         const reminder = finishReminder || batch.reminder || (entry.mode === 'finish' ? 'Work on this user task now.' : '');
@@ -2906,15 +2922,17 @@ export function offerToolInput(sessionId: string | null | undefined, conversatio
         batch.messages.push({ text: message, images });
         batch.reminder = reminder;
         delivered.push(entry.id);
-        return { ...prepared, state: 'tool', toolTurnId: entry.toolTurnId ?? session.activeTurnId ?? deliveryHooks?.activity?.(session).turnId,
+        const claimed: InputEntry = { ...prepared, state: 'tool', toolTurnId: entry.toolTurnId ?? session.activeTurnId ?? deliveryHooks?.activity?.(session).turnId,
           offeredAt: entry.offeredAt ?? Date.now(), owner: entry.state === 'tool' ? entry.owner : requestId, conversationId };
+        // Only new claims that fit contribute control changes to later preparation.
+        if (entry.state === 'queued' && entry.automation) automated.push(claimed);
+        return claimed;
       }
       return entry;
     };
     const next: InputEntry[] = [];
     for (const entry of ordered(current).sort((a, b) => Number(a.mode === 'finish' || !!a.finishOwner) - Number(b.mode === 'finish' || !!b.finishOwner))) next.push(await prepareEntry(entry));
     if (next.some((entry, index) => entry !== current[index])) {
-      const automated = next.filter((entry) => entry.state === 'tool' && entry.automation && current.some((row) => row.id === entry.id && row.state === 'queued'));
       await transition(current, next, automated, 'before-send');
     }
     for (const id of delivered) if (!offered.has(id)) offered.set(id, Date.now());

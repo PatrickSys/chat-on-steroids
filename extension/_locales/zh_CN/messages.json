@@ -1073,6 +1073,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "提供者响应超出大小限制。请选择其他继续模型，或要求更短的回复。"
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "请在目标/循环中输入任务。如果执行任务的智能体需要文件路径，请将路径写入指令。"
+  },
   "content_goal_error_no_api_key": {
     "message": "未为继续提供者配置 API 密钥。请在设置中添加，或选择 ChatGPT 继续来源。"
   },

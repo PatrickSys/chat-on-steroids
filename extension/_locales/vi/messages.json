@@ -1073,6 +1073,9 @@
   "content_goal_error_response_body_too_large": {
     "message": "Phản hồi của nhà cung cấp vượt quá giới hạn kích thước. Hãy chọn mô hình tiếp tục khác hoặc yêu cầu phản hồi ngắn hơn."
   },
+  "content_goal_error_goal_objective_path_only": {
+    "message": "Nhập tác vụ vào Goal/Loop. Nếu tác nhân thực thi cần đường dẫn tệp, hãy ghi đường dẫn đó trong phần hướng dẫn."
+  },
   "content_goal_error_no_api_key": {
     "message": "Chưa cấu hình khóa API cho nhà cung cấp tiếp tục. Hãy thêm khóa trong Cài đặt hoặc chọn nguồn tiếp tục ChatGPT."
   },

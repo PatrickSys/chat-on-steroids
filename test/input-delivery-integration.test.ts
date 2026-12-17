@@ -34,7 +34,7 @@ vi.mock('../src/main/connection.js', async (importOriginal) => {
 vi.mock('../src/main/browser.js', () => ({ openInPreferredBrowser: async () => 'chrome.exe', isPreferredBrowserRunning: async () => null }));
 const { defaultConfig, getConfig, initConfigPath, saveConfig } = await import('../src/main/config.js');
 const { initSecretsPath } = await import('../src/main/secrets.js');
-const { initDurableStore, flushDurable, resetDurableForTests, writeDurableNow } = await import('../src/main/durable.js');
+const { initDurableStore, flushDurable, resetDurableForTests, readDurable, writeDurableNow } = await import('../src/main/durable.js');
 const { createSession, getSession, rebindSession, initSessionStore, resetSessionStoreForTests } = await import('../src/main/session/store.js');
 const { registerIpc } = await import('../src/main/ipc.js');
 const { bridgePort, startBridge, stopBridge, stopRecoverySweepTimerForTests } = await import('../src/main/bridge.js');
@@ -2142,7 +2142,241 @@ afterAll(async () => {
   await removeTempDir(directory);
 });
 const message = (sessionId: string | null, automation: 'off' | 'goal' | 'loop') => ({
-  id: randomUUID(), sessionId, automation, text: 'Complete this request', mode: 'auto', dueAt: Date.now(), model: null, reasoningEffort: null
+  id: randomUUID(), sessionId, automation, text: 'Complete this request', mode: 'auto' as const, dueAt: Date.now(), model: null, reasoningEffort: null
+});
+
+it.each([
+  ['goal', String.raw`C:\fixture\task.md`],
+  ['loop', String.raw`C:\fixture\task.md`],
+  ['goal', String.raw`"C:\fixture\release.md notes.md"`],
+  ['goal', "'/fixture/my docs/release.md notes.md'"],
+  ['goal', String.raw`"C:\fixture\release.md what's new.md"`],
+  ['goal', '"/fixture/release.md what\'s new.md"'],
+  ['goal', "'/fixture/release.md what's new.md'"],
+  ['goal', '"/fixture/ release.md"'],
+  ['goal', '"/fixture/team /release.md"'],
+  ['goal', '"C:/fixture/team /release.md"'],
+  ['goal', String.raw`"\\?\C:\fixture\team \release.md"`],
+  ['goal', '"/fixture/team.md /release.md"'],
+  ['goal', '"C:/fixture/team.md /release.md"'],
+  ['goal', '"/fixture/source then write /fixture/output.md"'],
+  ['goal', String.raw`"C:\fixture\source then write \\server\share\output.md"`],
+  ['goal', '"/fixture/Team Notes /archive/release.md"'],
+  ['goal', '"/fixture/input.md / Archive/output.md"'],
+  ['goal', '"/fixture/input.md /fixture/output.md"'],
+  ['goal', '/fixture/input.md then update /fixture/output.md'],
+  ['goal', '/tmp/input.md then update /tmp/output.md']
+] as const)('queues a %s objective as text without changing saved controls: %s', async (automation, objective) => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Send with objective', conversationId });
+  await goal.setGoalObjectiveNow(conversationId, 'Finish the existing task');
+  await goal.setGoalSwitchNow(conversationId, 'goal', true);
+  const switchBefore = goal.goalSwitchFor(conversationId);
+  const payload = { ...message(session.id, automation), objective };
+
+  expect(await handlers.get('sessions:send')!(null, payload)).toMatchObject({ ok: true });
+  expect(await input.listInputs()).toContainEqual(expect.objectContaining({ id: payload.id, state: 'queued', objective }));
+  expect(goal.goalObjectiveFor(conversationId)).toBe('Finish the existing task');
+  expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
+});
+
+async function reloadGoalControls() {
+  await flushDurable();
+  goal.restoreGoalObjectives(await readDurable(goal.GOAL_OBJECTIVES_STATE));
+  goal.restoreGoalSwitches(await readDurable(goal.GOAL_SWITCHES_STATE));
+}
+
+it.each(['toggle twice', 'edit message'])('preserves the saved Goal when editing a legacy finish task (%s)', async edit => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, ui: { ...config.ui, finishTool: true } });
+  const conversationId = randomUUID(), time = Date.now();
+  const { id } = await createSession({ title: 'Queued invoice check', conversationId });
+  await post('/events', { conversationId, events: [
+    { kind: 'model_selection', model: 'gpt-6-pro', reasoningEffort: 'pro', time },
+    { kind: 'turn_start', turnId: randomUUID(), time }
+  ] });
+  const row = await input.enqueueInput({ ...message(id, 'loop'), mode: 'finish', afterTurn: false,
+    text: 'Check the first invoice now', objective: String.raw`C:\Team Files\old.md` });
+  const saved = 'Reconcile all invoices';
+  expect(await handlers.get('sessions:objective')!(null, { id, text: saved, mode: 'goal' })).toMatchObject({ ok: true });
+  input.resetInputForTests();
+  await reloadGoalControls();
+  const text = edit === 'toggle twice' ? row.text : 'Check the first two invoices now';
+  for (const afterTurn of edit === 'toggle twice' ? [true, false] : [undefined]) {
+    expect(await handlers.get('sessions:editInput')!(null, { id: row.id, text, afterTurn })).toMatchObject({ ok: true, data: true });
+    expect((await input.listInputs()).find(entry => entry.id === row.id)).toMatchObject({ text, afterTurn: afterTurn ?? false });
+  }
+  const batch = await input.offerToolInput(id, conversationId, 'test-tool', Date.now() + 1, true);
+  expect(batch.messages).toEqual([{ text, images: [] }]);
+  await input.acknowledgeToolInput(id, conversationId, 'test-tool-next', Date.now() + 1000);
+  await reloadGoalControls();
+  const sent = (await input.listInputs()).find(entry => entry.id === row.id);
+  expect(sent).toMatchObject({ state: 'sent', text, afterTurn: false, objective: row.objective });
+  expect(goal.goalObjectiveFor(conversationId)).toBe(saved);
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'goal' });
+  expect(sent?.authoredSource).toBeUndefined();
+});
+
+it.each([
+  ['browser', false], ['tool', false], ['browser', true], ['tool', true]
+] as const)('prepares restored Loop input for the saved Offline Goal over %s (marked reply %s)', async (route, marked) => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, enabled: false, backend: 'templates' } });
+  const conversationId = randomUUID();
+  const { id } = await createSession({ title: 'Offline invoice check', conversationId });
+  const row = await input.enqueueInput({ ...message(id, 'loop'), text: 'Check the first invoice now',
+    objective: String.raw`"\\server\team files\task.md"` });
+  const saved = 'Reconcile all invoices';
+  expect(await handlers.get('sessions:objective')!(null, { id, text: saved, mode: 'goal' })).toMatchObject({ ok: true });
+  input.resetInputForTests();
+  await reloadGoalControls();
+
+  let text: string | undefined;
+  if (route === 'tool') {
+    text = (await input.offerToolInput(id, conversationId, 'test-tool', 0)).messages[0]?.text;
+    await input.acknowledgeToolInput(id, conversationId, 'test-tool-next', Date.now() + 1000);
+  } else {
+    text = (await input.claimBrowserInput(row.id, 'document-one', conversationId, true))?.text;
+    expect(await input.authorizeBrowserInput(row.id, 'document-one', conversationId)).toBe(true);
+    expect(await input.acknowledgeBrowserInput(row.id, 'document-one', conversationId, randomUUID())).toBe(true);
+  }
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: 'goal' });
+  expect(goal.goalObjectiveFor(conversationId)).toBe(saved);
+  const { appendEvent } = await import('../src/main/session/store.js');
+  const turnId = randomUUID();
+  const reply = 'One invoice checked, two remain.' + (marked ? '\n[[COS_GOAL:CONTINUE]]' : '');
+  await appendEvent(id, { source: 'extension', kind: 'assistant_message', final: true, turnId, messageId: randomUUID(),
+    time: Date.now(), message: { text: reply, chars: reply.length, truncated: false } });
+  goal.startGoalDraft({ conversationId, sessionId: id, turnId });
+  await vi.waitFor(() => expect(goal.goalViewFor(conversationId)).toMatchObject(marked
+    ? { stage: 'ready' } : { stage: 'failed', error: 'goal_marker_missing', retryable: false }), { timeout: 10_000 });
+  expect(text).toBe(row.text + GOAL_MARKER_INSTRUCTION);
+});
+
+it.each(['disabled Goal', 'authored Loop'] as const)('omits Offline Goal instructions for %s', async scenario => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, backend: 'templates' } });
+  const conversationId = randomUUID();
+  const { id } = await createSession({ title: 'No Goal markers', conversationId });
+  const authored = scenario === 'authored Loop';
+  const row = await input.enqueueInput({ ...message(id, 'loop'), objective: 'Check the first invoice',
+    authoredSource: authored ? 'text' : undefined });
+  await goal.setGoalObjectiveNow(conversationId, 'Reconcile all invoices');
+  await goal.setGoalSwitchNow(conversationId, 'goal', authored);
+  const batch = await input.offerToolInput(id, conversationId, 'test-tool', 0);
+  expect(batch.messages[0]?.text).toBe(row.text);
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject(authored ? { enabled: true, mode: 'loop' } : { enabled: false, mode: 'goal' });
+});
+
+it.each(['invoice text', '96,000-character text'])('prepares restored tool inputs in automation order (%s)', async scenario => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, backend: 'templates' } });
+  const conversationId = randomUUID(), time = Date.now() - 1000;
+  const { id } = await createSession({ title: 'Offline invoice check', conversationId });
+  await post('/events', { conversationId, events: [
+    { kind: 'model_selection', model: 'gpt-6-pro', reasoningEffort: 'pro', time },
+    { kind: 'turn_start', turnId: randomUUID(), time }
+  ] });
+  const saved = 'Reconcile all invoices';
+  await goal.setGoalObjectiveNow(conversationId, saved);
+  await goal.setGoalSwitchNow(conversationId, 'goal', true);
+  const pause = await input.enqueueInput({ ...message(id, 'off'), text: 'Pause automation', dueAt: time });
+  const next = await input.enqueueInput({ ...message(id, 'loop'), dueAt: time + 1, objective: 'old.md',
+    text: scenario === 'invoice text' ? 'Check the first invoice now' : 'x'.repeat(96_000) });
+  input.resetInputForTests();
+  await reloadGoalControls();
+
+  const batch = await input.offerToolInput(id, conversationId, 'invoice-tool', time);
+  expect(batch.messages.map(row => row.text.length)).toEqual([pause.text.length, next.text.length]);
+  expect(batch.messages.map(row => row.text)).toEqual([pause.text, next.text]);
+  await input.acknowledgeToolInput(id, conversationId, 'next-invoice-tool', Date.now() + 1000);
+  input.resetInputForTests();
+  await reloadGoalControls();
+  expect((await input.listInputs()).map(row => [row.id, row.state])).toEqual([[pause.id, 'sent'], [next.id, 'sent']]);
+  expect(goal.goalObjectiveFor(conversationId)).toBe(saved);
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: false, mode: 'goal' });
+});
+
+it.each([true, false])('uses a preceding Offline Goal update only if it can be delivered (fits: %s)', async fits => {
+  const config = defaultConfig();
+  await saveConfig({ ...config, goal: { ...config.goal, backend: 'templates' } });
+  const conversationId = randomUUID(), time = Date.now() - 1000;
+  const { id } = await createSession({ title: 'Switch to Offline Goal', conversationId });
+  await post('/events', { conversationId, events: [
+    { kind: 'model_selection', model: 'gpt-6-pro', reasoningEffort: 'pro', time },
+    { kind: 'turn_start', turnId: randomUUID(), time }
+  ] });
+  await goal.setGoalSwitchNow(conversationId, 'loop', true);
+  const first = await input.enqueueInput({ ...message(id, 'goal'), dueAt: time, authoredSource: 'objective',
+    text: fits ? 'Start invoice reconciliation' : 'x'.repeat(96_000), objective: 'Reconcile all invoices' });
+  const next = await input.enqueueInput({ ...message(id, 'loop'), dueAt: time + 1,
+    text: 'Check the first invoice now', objective: 'old.md' });
+
+  const batch = await input.offerToolInput(id, conversationId, 'invoice-tool', time);
+  expect(batch.messages.map(row => row.text)).toEqual(fits
+    ? [first.text + GOAL_MARKER_INSTRUCTION, next.text + GOAL_MARKER_INSTRUCTION] : [next.text]);
+  expect((await input.listInputs()).find(row => row.id === first.id)?.state).toBe(fits ? 'tool' : 'failed');
+  expect(goal.goalSwitchFor(conversationId)).toMatchObject({ enabled: true, mode: fits ? 'goal' : 'loop' });
+  expect(goal.goalObjectiveFor(conversationId)).toBe(fits ? first.objective : next.objective);
+});
+
+it.each(['legacy browser claim', 'legacy tool delivery', 'composer browser claim'] as const)(
+  'delivers the exact r8 objective with the right Goal controls: %s', async delivery => {
+    const conversationId = randomUUID();
+    const session = await createSession({ title: 'Queued objective', conversationId });
+    const savedTask = 'Finish the existing task';
+    const objective = '"/fixture/Team Notes /archive/release.md"';
+    await goal.setGoalObjectiveNow(conversationId, savedTask);
+    await goal.setGoalSwitchNow(conversationId, 'goal', true);
+    const switchBefore = goal.goalSwitchFor(conversationId);
+    const payload = { ...message(session.id, 'loop'), objective };
+
+    if (delivery === 'composer browser claim') {
+      expect(await handlers.get('sessions:send')!(null, { ...payload, authoredSource: 'text' })).toMatchObject({ ok: true });
+    } else {
+      await input.enqueueInput(payload);
+      input.resetInputForTests();
+    }
+
+    if (delivery === 'legacy tool delivery') {
+      const batch = await input.offerToolInput(session.id, conversationId, 'legacy-tool', 0);
+      expect(batch.messages).toEqual([{ text: payload.text, images: [] }]);
+    } else {
+      await expect(input.claimBrowserInput(payload.id, 'objective-document', conversationId, true)).resolves.toMatchObject({ id: payload.id });
+    }
+    expect(await input.listInputs()).toContainEqual(expect.objectContaining({
+      id: payload.id, state: delivery === 'legacy tool delivery' ? 'tool' : 'browser', objective
+    }));
+    if (delivery === 'composer browser claim') {
+      expect(goal.goalObjectiveFor(conversationId)).toBe(objective);
+      expect(goal.goalSwitchFor(conversationId)).toMatchObject({ mode: 'loop', enabled: true });
+    } else {
+      expect(goal.goalObjectiveFor(conversationId)).toBe(savedTask);
+      expect(goal.goalSwitchFor(conversationId)).toEqual(switchBefore);
+    }
+  }
+);
+
+it('queues an ordinary send with Goal off and a saved bare path', async () => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Send with Goal off', conversationId });
+  const objective = 'C:\\fixture\\task.md';
+  await goal.setGoalObjectiveNow(conversationId, objective);
+  const payload = { ...message(session.id, 'off'), mode: 'auto', text: 'Summarize the result', objective };
+
+  expect(await handlers.get('sessions:send')!(null, payload)).toMatchObject({ ok: true });
+  expect(await input.listInputs()).toContainEqual(expect.objectContaining({ id: payload.id }));
+});
+
+it('claims an old queued message with Goal off and a bare path', async () => {
+  const conversationId = randomUUID();
+  const session = await createSession({ title: 'Queued message with Goal off', conversationId });
+  const row = await input.enqueueInput({
+    ...message(session.id, 'off'), mode: 'auto', text: 'Summarize the result', objective: '/fixture/task.md'
+  });
+
+  await expect(input.claimBrowserInput(row.id, 'off-document', conversationId, true)).resolves.toMatchObject({ id: row.id });
+  expect((await input.listInputs()).find(entry => entry.id === row.id)?.state).not.toBe('failed');
 });
 
 it('bounds an explicit next-tool delivery to four recorded images', async () => {
@@ -2213,6 +2447,8 @@ it('keeps generated slash-leading checkpoints literal until the user explicitly 
   const offered = await input.offerToolInput(session.id, session.conversationId, 'checkpoint-tool', Date.now(), true);
   expect(offered.messages.map(item => item.text).join('\n')).toContain('/missing Generated check');
   const editable = await input.enqueueInput({ ...message(session.id, 'off'), mode: 'finish', text: '/missing Generated check', authoredSource: 'none' });
+  expect(await input.editQueuedInput(editable.id, editable.text, true)).toBe(true);
+  expect((await input.listInputs()).find(item => item.id === editable.id)?.authoredSource).toBe('none');
   expect(await input.editQueuedInput(editable.id, '/missing Human-selected correction')).toBe(true);
   expect((await input.listInputs()).find(item => item.id === editable.id)?.authoredSource).toBe('text');
 });

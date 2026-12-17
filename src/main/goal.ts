@@ -1271,6 +1271,14 @@ export function goalSwitchFor(conversationId: string): { enabled: boolean; mode:
   return { enabled: goal.enabled, mode: goal.mode, own: false, afterTurn: false };
 }
 
+/** Project a switch change without publishing it while the outbox prepares a batch. */
+export function previewGoalSwitch(conversationId: string, current: { enabled: boolean; mode: GoalMode },
+  which: GoalMode, on: boolean): { enabled: boolean; mode: GoalMode } {
+  const row = goalSwitches.get(conversationId);
+  if (row?.role === 'decision') return current;
+  return hasObjectiveFence(row) ? { enabled: false, mode: on ? which : current.mode } : applyGoalSwitch(current, which, on);
+}
+
 /** One authority for finish generation and the lifetime of its queued instruction. */
 export function automaticFinishEnabled(conversationId: string): boolean {
   // Finish is another boundary of this chat's Goal/Loop, not a separate grant.
@@ -1396,7 +1404,7 @@ export async function setGoalSwitchNow(
       if (before?.role === 'decision') return { result: { enabled: false, mode: before.mode } };
       const was = goalSwitchFor(targetConversationId);
       const fenced = hasObjectiveFence(before);
-      const next = fenced ? { enabled: false, mode: on ? which : was.mode } : applyGoalSwitch(was, which, on);
+      const next = previewGoalSwitch(targetConversationId, was, which, on);
       const staged = new Map(goalSwitches);
       staged.set(targetConversationId, { enabled: next.enabled, mode: next.mode,
         ...(fenced ? { pendingObjective: null } : {}),
